@@ -38,6 +38,8 @@ Unofficial open-source Telink TLSR8258 firmware patches for the **8BitDo Ultimat
   - **Battery level reporting** and stock front profile LED behavior
 - **Home Ring configurable brightness (`switch2` & `switch1` builds):**
   - Switches the white Home Ring LED from GPIO to PWM (`PWM5` on `PB5`, default 100% PWM, transport-independent across BT, 2.4G, and USB); configurable at flash time with `--home-ring <0..100|stock>` (e.g. `1` for 1% dim mode, `0` for off, `stock` for 100% GPIO)
+- **Lower Bluetooth input lag on noisy links:**
+  - Prevents stale input report queues from building up over Stock, Xbox, and Switch 1 BLE without reducing polling rate on macOS
 - **Wired USB Nintendo Switch modes (details under **Wired USB** below):**
   - **Switch 2 build:** wired **Pro Controller 2** (`057e:2069`) with pairing over the cable, HD rumble and 6-axis motion; the wired bond carries over to Bluetooth
   - **Switch 1 build:** wired **Switch 1 Pro Controller** (`057e:2009`) with rumble and 6-axis IMU, verified on an original Switch and a Switch 2
@@ -166,7 +168,7 @@ Wait ~15–25 seconds until you see `SUCCESS: ... sector(s) flashed and verified
 
 ## Building from Source (Developers)
 
-Requires the Telink `tc32-elf-gcc` toolchain (on `PATH`, at `~/.local/opt/tc32/bin`, or via `TC32_BIN=/path/to/tc32/bin`) and a local copy of your stock v1.10 app (`backups/u2w-stock-v1.10.image.bin` or `u2w-1.10.dat`):
+Requires the Telink `tc32-elf-gcc` toolchain (on `PATH`, at `~/.local/opt/tc32/bin`, or via `TC32_BIN=/path/to/tc32/bin`) and a local copy of your stock v1.10 app (`backups/u2w-stock-v1.10.image.bin` or `u2w-1.10.dat`). On systems without a local `tc32-elf-gcc` (such as Apple Silicon macOS), [`.github/workflows/build.yml`](.github/workflows/build.yml) compiles the open-source TC32 sections on `ubuntu-latest` without uploading any proprietary stock bytes:
 
 ```bash
 # Run host unit tests (exercises C protocol, GATT, CSA #2, PHY, and Elite code directly)
