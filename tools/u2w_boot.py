@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import struct
 import sys
@@ -58,6 +59,17 @@ ERASED_SECTOR = b"\xff" * SECTOR_SIZE
 CAVE_FLASH_START = 0x0A040
 CAVE_FLASH_END = 0x0D000
 
+HOME_RING_HOOK_SECTIONS = frozenset({
+    ".hook_home_ring_blink_off",
+    ".hook_home_ring_blink_on",
+    ".hook_home_ring_solid_off",
+    ".hook_home_ring_solid_on",
+    ".hook_home_ring_init",
+})
+HOME_RING_PWM_PERIOD = 10000
+HOME_RING_DEFAULT_DUTY_TICKS = 10000  # 100% (0x27102710)
+HOME_RING_DEFAULT_WORD = (HOME_RING_PWM_PERIOD << 16) | HOME_RING_DEFAULT_DUTY_TICKS
+
 # Authoritative Telink patch section layout shared by patches/build.py and apply_patch_file().
 PATCH_SECTIONS: list[tuple[str, int, int]] = [
     (".hook_profile_leds", 0x057D4, 4),
@@ -84,6 +96,11 @@ PATCH_SECTIONS: list[tuple[str, int, int]] = [
     (".hook_start_pairing", 0x0E174, 4),
     (".hook_batt_refresh", 0x0E1D0, 4),
     (".hook_elite_notify", 0x0E460, 4),
+    (".hook_home_ring_blink_off", 0x0F54A, 12),
+    (".hook_home_ring_blink_on", 0x0F566, 16),
+    (".hook_home_ring_solid_off", 0x0F5CA, 4),
+    (".hook_home_ring_solid_on", 0x0F5EA, 4),
+    (".hook_home_ring_init", 0x0F71C, 10),
     (".hook_pair_mac_inc", 0x0FAB0, 4),
     (".hook_usb_out", 0x13B0E, 4),
     (".hook_usb_cfg_desc", 0x13700, 4),
@@ -269,8 +286,127 @@ def patch_options(patch_path: Path) -> dict[str, tuple[str, list[str]]]:
     }
 
 
+def parse_home_ring_option(value: str) -> tuple[str, int | None, str]:
+    """Parse --home-ring ('stock' or '0..100' percent) into (mode, ticks, display_label)."""
+    raw = value.strip()
+    if raw.lower() == "stock":
+        return "stock", None, "stock"
+    pct_str = raw[:-1].strip() if raw.endswith("%") else raw
+    try:
+        pct = float(pct_str)
+    except ValueError as exc:
+        raise ValueError(
+            f"invalid --home-ring value {value!r}; expected 0..100 (percent) or 'stock'"
+        ) from exc
+    if not math.isfinite(pct) or pct < 0.0 or pct > 100.0:
+        raise ValueError(f"--home-ring percentage {pct!r} must be between 0 and 100")
+    ticks = round(pct * HOME_RING_PWM_PERIOD / 100.0)
+    ticks = max(0, min(HOME_RING_PWM_PERIOD, ticks))
+    actual_pct = ticks * 100.0 / HOME_RING_PWM_PERIOD
+    label = f"{actual_pct:g}%"
+    return "pwm", ticks, label
+
+
+def _apply_sections(
+    stock: bytes,
+    sections: list[dict],
+    *,
+    skip_names: frozenset[str] = frozenset(),
+) -> tuple[bytearray, bytearray, list[tuple[str, int, int]]]:
+    buf = bytearray(stock)
+    tail = bytearray()
+    seen_names: set[str] = set()
+    placed_ranges: list[tuple[int, int, str]] = []
+    cave_ranges: list[tuple[str, int, int]] = []
+    for sec in sections:
+        name = sec["name"]
+        if name not in PATCH_SECTION_MAP:
+            raise ValueError(f"unexpected patch section {name!r}")
+        if name in seen_names:
+            raise ValueError(f"duplicate patch section {name!r}")
+        seen_names.add(name)
+
+        exp_addr, max_len = PATCH_SECTION_MAP[name]
+        flash_addr = int(sec["flash_addr"])
+        if flash_addr != exp_addr:
+            raise ValueError(
+                f"section {name} address {flash_addr:#x} != expected {exp_addr:#x}"
+            )
+        blob = bytes.fromhex(sec["data_hex"])
+        if not blob or len(blob) > max_len:
+            raise ValueError(f"section {name} size {len(blob)} outside 1..{max_len}")
+
+        if name in skip_names:
+            continue
+
+        if name == ".cave_ext":
+            tail = bytearray(blob)
+            cave_ranges.append((name, flash_addr, len(blob)))
+            continue
+
+        img_off = flash_addr - APP_START
+        img_end = img_off + len(blob)
+        if img_off < 0 or img_end > IMAGE_SIZE:
+            raise ValueError(f"section {name} out of bounds at {flash_addr:#x}")
+        for prev_start, prev_end, prev_name in placed_ranges:
+            if img_off < prev_end and prev_start < img_end:
+                raise ValueError(f"section {name} overlaps {prev_name}")
+        placed_ranges.append((img_off, img_end, name))
+
+        if name in (".cave", ".cave_elite", ".cave_tail") and any(b != 0 for b in buf[img_off:img_end]):
+            raise ValueError(f"cave at {flash_addr:#x} is not all zeros in stock")
+        buf[img_off:img_end] = blob
+        if name == ".cave":
+            cave_ranges.append((name, flash_addr, len(blob)))
+    return buf, tail, cave_ranges
+
+
+def _find_home_ring_duty_addr(
+    doc: dict,
+    buf: bytearray,
+    tail: bytearray,
+    cave_ranges: list[tuple[str, int, int]],
+) -> tuple[str, int]:
+    needle = HOME_RING_DEFAULT_WORD.to_bytes(4, "little")
+    explicit = doc.get("home_ring_duty_addr")
+    if explicit is not None:
+        addr = int(explicit)
+        if addr % 4 != 0:
+            raise ValueError(f"home_ring_duty_addr {addr:#x} is not 4-byte aligned")
+        for sec_name, start, length in cave_ranges:
+            if start <= addr and addr + 4 <= start + length:
+                region = tail if sec_name == ".cave_ext" else buf
+                off = addr - (APP_END if sec_name == ".cave_ext" else APP_START)
+                if region[off : off + 4] != needle:
+                    raise ValueError(
+                        f"unexpected word at home_ring_duty_addr {addr:#x}: "
+                        f"{region[off : off + 4].hex()}"
+                    )
+                return sec_name, addr
+        raise ValueError(f"home_ring_duty_addr {addr:#x} outside .cave/.cave_ext")
+
+    matches: list[tuple[str, int]] = []
+    for sec_name, start, length in cave_ranges:
+        region = tail if sec_name == ".cave_ext" else buf
+        base = APP_END if sec_name == ".cave_ext" else APP_START
+        sec_off = start - base
+        for rel in range(0, length - 3, 4):
+            if region[sec_off + rel : sec_off + rel + 4] == needle:
+                matches.append((sec_name, start + rel))
+    if len(matches) != 1:
+        raise ValueError(
+            f"expected 1 Home Ring duty word ({HOME_RING_DEFAULT_WORD:#010x}) in .cave/.cave_ext, "
+            f"found {len(matches)}"
+        )
+    return matches[0]
+
+
 def apply_patch_file(
-    stock: bytes, patch_path: Path, options: dict[str, str] | None = None
+    stock: bytes,
+    patch_path: Path,
+    options: dict[str, str] | None = None,
+    *,
+    home_ring: str | None = None,
 ) -> tuple[bytes, bytes]:
     """Apply a redistribution-safe u2w-telink-patch-v1 JSON file onto stock v1.10.
 
@@ -281,6 +417,9 @@ def apply_patch_file(
     A patch may declare "options": {name: {"default": choice, "choices": {choice:
     {"sections": [...], "patched_image_sha256": ...}}}}. The chosen sections are
     applied on top of the shared ones and the image must match that choice's hash.
+
+    Optional home_ring overrides the Home Ring PWM brightness ("0".."100" percent,
+    default "100", or "stock" to omit the Home Ring hooks and keep stock 100% GPIO).
     """
     doc = json.loads(patch_path.read_text())
     if doc.get("format") != "u2w-telink-patch-v1":
@@ -311,50 +450,13 @@ def apply_patch_file(
     if not isinstance(expected, str) or len(expected) != 64:
         raise ValueError("patch file is missing a valid 64-char patched_image_sha256")
 
-    buf = bytearray(stock)
-    tail = b""
-    seen_names: set[str] = set()
-    placed_ranges: list[tuple[int, int, str]] = []
-    for sec in sections:
-        name = sec["name"]
-        if name not in PATCH_SECTION_MAP:
-            raise ValueError(f"unexpected patch section {name!r}")
-        if name in seen_names:
-            raise ValueError(f"duplicate patch section {name!r}")
-        seen_names.add(name)
-
-        exp_addr, max_len = PATCH_SECTION_MAP[name]
-        flash_addr = int(sec["flash_addr"])
-        if flash_addr != exp_addr:
-            raise ValueError(
-                f"section {name} address {flash_addr:#x} != expected {exp_addr:#x}"
-            )
-        blob = bytes.fromhex(sec["data_hex"])
-        if not blob or len(blob) > max_len:
-            raise ValueError(f"section {name} size {len(blob)} outside 1..{max_len}")
-
-        if name == ".cave_ext":
-            tail = blob
-            continue
-
-        img_off = flash_addr - APP_START
-        img_end = img_off + len(blob)
-        if img_off < 0 or img_end > IMAGE_SIZE:
-            raise ValueError(f"section {name} out of bounds at {flash_addr:#x}")
-        for prev_start, prev_end, prev_name in placed_ranges:
-            if img_off < prev_end and prev_start < img_end:
-                raise ValueError(f"section {name} overlaps {prev_name}")
-        placed_ranges.append((img_off, img_end, name))
-
-        if name in (".cave", ".cave_elite", ".cave_tail") and any(b != 0 for b in buf[img_off:img_end]):
-            raise ValueError(f"cave at {flash_addr:#x} is not all zeros in stock")
-        buf[img_off:img_end] = blob
-
+    buf, tail_buf, cave_ranges = _apply_sections(stock, sections)
     patched = validate_and_fix_image(buf, stock, fix_sums=True)
     if sha256(patched) != expected:
         raise ValueError(
             f"patched image SHA-256 {sha256(patched)} != expected {expected}"
         )
+    tail = bytes(tail_buf)
     if tail or expected_tail is not None:
         if not isinstance(expected_tail, str) or len(expected_tail) != 64:
             raise ValueError("patch file with .cave_ext is missing a valid 64-char patched_tail_sha256")
@@ -364,7 +466,34 @@ def apply_patch_file(
             raise ValueError(
                 f"patched tail SHA-256 {sha256(tail)} != expected {expected_tail}"
             )
-    return patched, tail
+
+    if home_ring is None:
+        return patched, tail
+
+    mode, ticks, _ = parse_home_ring_option(home_ring)
+    sec_names = {s["name"] for s in sections}
+    if not HOME_RING_HOOK_SECTIONS.issubset(sec_names):
+        raise ValueError("patch file does not include Home Ring PWM hooks")
+
+    if mode == "stock":
+        buf_stock, tail_stock, _ = _apply_sections(
+            stock, sections, skip_names=HOME_RING_HOOK_SECTIONS
+        )
+        return validate_and_fix_image(buf_stock, stock, fix_sums=True), bytes(tail_stock)
+
+    assert ticks is not None
+    if ticks == HOME_RING_DEFAULT_DUTY_TICKS:
+        return patched, tail
+
+    sec_name, duty_addr = _find_home_ring_duty_addr(doc, buf, tail_buf, cave_ranges)
+    new_word = ((HOME_RING_PWM_PERIOD << 16) | ticks).to_bytes(4, "little")
+    if sec_name == ".cave_ext":
+        tail_buf[duty_addr - APP_END : duty_addr - APP_END + 4] = new_word
+        return patched, bytes(tail_buf)
+
+    app_buf = bytearray(patched)
+    app_buf[duty_addr - APP_START : duty_addr - APP_START + 4] = new_word
+    return validate_and_fix_image(app_buf, stock, fix_sums=True), tail
 
 
 def expected_sector_bytes(image: bytes, addr: int, tail: bytes = b"") -> bytes:

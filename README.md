@@ -36,6 +36,8 @@ Unofficial open-source Telink TLSR8258 firmware patches for the **8BitDo Ultimat
   - **Rear paddles mapped to GL / GR** (Nintendo Pro Controller 2 grip buttons)
   - **Square (Map) button mapped to Capture** (screenshots / video clips on Switch 2)
   - **Battery level reporting** and stock front profile LED behavior
+- **Home Ring configurable brightness (`switch2` & `switch1` builds):**
+  - Switches the white Home Ring LED from GPIO to PWM (`PWM5` on `PB5`, default 100% PWM, transport-independent across BT, 2.4G, and USB); configurable at flash time with `--home-ring <0..100|stock>` (e.g. `1` for 1% dim mode, `0` for off, `stock` for 100% GPIO)
 - **Wired USB Nintendo Switch modes (details under **Wired USB** below):**
   - **Switch 2 build:** wired **Pro Controller 2** (`057e:2069`) with pairing over the cable, HD rumble and 6-axis motion; the wired bond carries over to Bluetooth
   - **Switch 1 build:** wired **Switch 1 Pro Controller** (`057e:2009`) with rumble and 6-axis IMU, verified on an original Switch and a Switch 2
@@ -131,8 +133,9 @@ python3 tools/flash.py --execute                        # Switch 2 + Xbox Series
 python3 tools/flash.py --xbox elite --execute           # Xbox Elite Series 2 (0b22): Windows XInput + Windows/Linux Steam paddles
 python3 tools/flash.py --xbox elite-legacy --execute    # Xbox Elite Series 2 (0b05): Apple paddles + Linux Steam (udev rule)
 python3 tools/flash.py --variant switch1 --execute      # Switch 1 Pro BLE HOGP & wired (combinable with --xbox)
+python3 tools/flash.py --home-ring 1 --execute          # Home Ring brightness: 0 (off), 0..100 (% PWM), or stock (100% GPIO); default 100%
 ```
-The flasher prints which `--variant` and `--xbox` choices it applied; see **Xbox BLE mode** and **Optional Switch 1 Pro BLE HOGP build** under Features. To switch `--xbox` later (or after an upgrade that changes the advertised name), flash again with the desired choice and re-pair the Xbox slot (Windows and Linux cache the controller's identity and report map, so remove the old pairing first; macOS also caches the HID product name per Bluetooth address, so reassign the slot with `D-pad + X + Home` to get a fresh MAC if apps still show an older name). On Linux the first connection after pairing can show up as `0000:0000` with generic axes; turn the controller off and on once.
+The flasher prints which `--variant`, `--xbox`, and `--home-ring` choices it applied (omit `--home-ring` for 100% PWM, use `1` for 1% dim mode, `0` to turn the ring off, `0..100` for custom PWM %, or `stock` for full stock GPIO brightness); see **Xbox BLE mode** and **Optional Switch 1 Pro BLE HOGP build** under Features. To switch `--xbox` or `--home-ring` later (or after an upgrade that changes the advertised name), flash again with the desired choice and re-pair the Xbox slot (Windows and Linux cache the controller's identity and report map, so remove the old pairing first; macOS also caches the HID product name per Bluetooth address, so reassign the slot with `D-pad + X + Home` to get a fresh MAC if apps still show an older name). On Linux the first connection after pairing can show up as `0000:0000` with generic axes; turn the controller off and on once.
 Wait ~15–25 seconds until you see `SUCCESS: ... sector(s) flashed and verified`. Header sector `0x5000` is always programmed last, and every sector is read back and verified immediately after writing.
 
 ### 4. Power-Cycle & Pair
@@ -178,6 +181,7 @@ for xbox in "-DELITE_SERIES" "-DELITE_SERIES -DELITE_MODERN"; do
       patches/u2w/elite.c patches/u2w/test_elite_xbox.c -o /tmp/test_elite_xbox && /tmp/test_elite_xbox
 done
 python3 patches/u2w/test_csa2.py
+python3 patches/u2w/test_home_ring.py
 
 # Build a patched image (Xbox Elite 0b05 identity by default; add --xbox-series for Series X|S or --xbox-modern for Elite 0b22)
 python3 patches/u2w/build.py --base backups/u2w-stock-v1.10.image.bin --variant switch2

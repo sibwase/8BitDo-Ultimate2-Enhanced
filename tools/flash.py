@@ -40,6 +40,7 @@ from u2w_boot import (
     expected_sector_bytes,
     find_boot_device,
     load_stock_image,
+    parse_home_ring_option,
     sha256,
     validate_and_fix_image,
     validate_update_metadata,
@@ -105,6 +106,10 @@ def main() -> int:
         "separate paddles in Windows/Linux Steam), elite-legacy = Xbox Elite Series 2 0b05 "
         "(separate paddles on macOS/iOS/tvOS and Linux Steam with tools/udev rule)",
     )
+    ap.add_argument(
+        "--home-ring",
+        help="Home Ring LED brightness: 0..100 (percent PWM, default 100) or 'stock' (100%% GPIO)",
+    )
     ap.add_argument("--path", help="select a specific hidraw path")
     ap.add_argument(
         "--recover-unknown",
@@ -122,8 +127,14 @@ def main() -> int:
         sys.exit("cannot combine --restore and --image")
     if args.variant and args.patch:
         sys.exit("cannot combine --variant and --patch")
-    if (args.restore or args.image) and (args.variant or args.patch or args.xbox):
-        sys.exit("cannot combine --restore/--image with --variant, --patch, or --xbox")
+    if (args.restore or args.image) and (args.variant or args.patch or args.xbox or args.home_ring is not None):
+        sys.exit("cannot combine --restore/--image with --variant, --patch, --xbox, or --home-ring")
+    hr_label = "100%"
+    if args.home_ring is not None:
+        try:
+            _, _, hr_label = parse_home_ring_option(args.home_ring)
+        except ValueError as exc:
+            sys.exit(f"ABORT: {exc}")
     if args.image and not args.base:
         sys.exit("--image requires --base (stock v1.10 .dat or backup .bin) for safety checks")
     if args.recover_unknown and not (args.base or args.restore):
@@ -236,16 +247,23 @@ def main() -> int:
             print(f"mode: FLASH custom image {args.image}")
         else:
             opts = {"xbox": args.xbox} if args.xbox else None
-            target, tail = apply_patch_file(stock, patch_path, opts)
+            try:
+                target, tail = apply_patch_file(
+                    stock, patch_path, opts, home_ring=args.home_ring
+                )
+                declared_opts = patch_options(patch_path)
+            except ValueError as exc:
+                sys.exit(f"ABORT: {exc}")
             print(f"mode: PATCH & FLASH using {patch_path}")
             if args.patch is None:
                 print(
                     f"option --variant: {variant} "
                     f"(choices: {', '.join(DIST_PATCHES)}; default {DEFAULT_VARIANT})"
                 )
-            for name, (default, choices) in patch_options(patch_path).items():
+            for name, (default, choices) in declared_opts.items():
                 chosen = (opts or {}).get(name, default)
                 print(f"option --{name}: {chosen} (choices: {', '.join(choices)}; default {default})")
+            print(f"option --home-ring: {hr_label} (0..100% PWM or stock; default 100%)")
 
         print(f"target app SHA-256: {sha256(target)}")
         if tail:
