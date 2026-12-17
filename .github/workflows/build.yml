@@ -1,0 +1,201 @@
+name: Build TC32 Firmware Sections
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch, tag, or commit SHA to test and compile (defaults to current ref)"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths:
+      - "patches/u2w/**"
+      - "dist/u2w-v1.10-*.patch.json"
+      - "tools/u2w_boot.py"
+      - ".github/workflows/build.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out requested ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Run host C and Python unit tests
+        run: |
+          cc -std=gnu99 -Wall -Wextra -Werror -DHOST_TEST \
+              patches/u2w/csa2.c patches/u2w/s2_gatt.c patches/u2w/s2_proto.c patches/u2w/test_s2_proto.c -o /tmp/test_s2_proto
+          /tmp/test_s2_proto
+          cc -std=gnu99 -Wall -Wextra -Werror -DHOST_TEST \
+              patches/u2w/elite.c patches/u2w/test_elite.c -o /tmp/test_elite
+          /tmp/test_elite
+          for xbox in "-DELITE_SERIES" "-DELITE_SERIES -DELITE_MODERN"; do
+            cc -std=gnu99 -Wall -Wextra -Werror -DHOST_TEST $xbox \
+                patches/u2w/elite.c patches/u2w/test_elite_xbox.c -o /tmp/test_elite_xbox && /tmp/test_elite_xbox
+          done
+          cc -std=gnu99 -Wall -Wextra -Werror -DHOST_TEST -DSW1_MODE \
+              patches/u2w/csa2.c patches/u2w/sw1_gatt.c patches/u2w/sw1_proto.c patches/u2w/test_sw1_proto.c -o /tmp/test_sw1_proto
+          /tmp/test_sw1_proto
+          python3 patches/u2w/test_csa2.py
+          if [ -f patches/u2w/test_home_ring.py ]; then
+            python3 patches/u2w/test_home_ring.py
+          fi
+
+      - name: Fetch tc32-elf-gcc toolchain (Linux x86_64)
+        run: |
+          git clone --depth 1 --branch linux https://github.com/flyskywhy/tc32 /tmp/tc32
+          if file /tmp/tc32/bin/tc32-elf-gcc | grep -q "32-bit"; then
+            sudo dpkg --add-architecture i386
+            sudo apt-get update
+            sudo apt-get install -y libc6:i386 libstdc++6:i386 zlib1g:i386
+          fi
+          /tmp/tc32/bin/tc32-elf-gcc --version
+
+      - name: Compile and link open-source TC32 sections (no proprietary base)
+        run: |
+          python3 - <<'PY'
+          import json
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          root = Path(".").resolve()
+          patches = root / "patches" / "u2w"
+          sys.path.insert(0, str(root / "tools"))
+          sys.path.insert(0, str(patches))
+          import build as bmod
+          import u2w_boot
+
+          tc32_bin = Path("/tmp/tc32/bin")
+          gcc = str(tc32_bin / "tc32-elf-gcc")
+          ld = str(tc32_bin / "tc32-elf-ld")
+          objcopy = str(tc32_bin / "tc32-elf-objcopy")
+          readelf = str(tc32_bin / "tc32-elf-readelf")
+
+          CHOICES = {"series": ("series",), "elite": ("modern",), "elite-legacy": ()}
+          has_home_ring = (patches / "home_ring.s").is_file()
+          commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+
+          wired_dinput_secs = {
+              ".hook_usb_init", ".hook_usb_poll", ".hook_usb_vbus", ".hook_usb_out", ".wired_dinput_desc",
+          }
+          wired_switch_secs = {
+              ".hook_usb_cfg_desc", ".hook_usb_dev_desc", ".hook_usb_str_mfr",
+              ".hook_usb_str_product", ".hook_usb_hid_desc", ".hook_usb_report_desc",
+          }
+          wired_pro2_secs = {
+              ".hook_usb_setup", ".hook_usb_setup_data", ".hook_usb_ep6_rx", ".hook_usb_ep6_vendor",
+          }
+
+          result = {"commit": commit, "has_home_ring": has_home_ring, "variants": {}}
+          out_dir = root / "out"
+          out_dir.mkdir(exist_ok=True)
+
+          for variant in ("switch1", "switch2"):
+              result["variants"][variant] = {}
+              for choice, flags in CHOICES.items():
+                  bdir = root / "build_ci" / variant / choice
+                  bdir.mkdir(parents=True, exist_ok=True)
+                  xbox_series = "series" in flags or "modern" in flags
+                  xbox_modern = "modern" in flags
+
+                  defines = ["-DSW1_MODE"] if variant == "switch1" else []
+                  if xbox_modern:
+                      defines.append("-DELITE_MODERN")
+                  if xbox_series:
+                      defines.append("-DELITE_SERIES")
+
+                  sections = [s for s in u2w_boot.PATCH_SECTIONS if s[0] != ".hook_profile_leds"]
+                  if variant == "switch1":
+                      sections = [s for s in sections if s[0] not in wired_pro2_secs]
+                      sections = [s for s in sections if s[0] not in (".cave_tail", ".cave_ext")]
+                  else:
+                      sections = [s for s in sections if s[0] not in {".hook_usb_str_mfr", ".hook_usb_str_product"}]
+                  if not xbox_series:
+                      sections = [s for s in sections if s[0] != ".elite_map_len"]
+
+                  sources = (
+                      ("csa2.c", "sw1_gatt.c", "sw1_proto.c", "elite.c")
+                      if variant == "switch1"
+                      else ("csa2.c", "s2_gatt.c", "s2_proto.c", "elite.c")
+                  )
+                  objs = []
+                  for src in sources:
+                      obj = bdir / (Path(src).stem + ".o")
+                      subprocess.run([
+                          gcc, "-std=gnu99", "-Os", "-Wall", "-Werror", "-ffreestanding", "-fno-builtin",
+                          "-fno-jump-tables", "-ffunction-sections", "-fdata-sections", *defines,
+                          "-c", str(patches / src), "-o", str(obj),
+                      ], check=True)
+                      objs.append(str(obj))
+
+                  hooks_o = bdir / "hooks.o"
+                  subprocess.run([gcc, "-x", "assembler-with-cpp", *defines, "-c", str(patches / "hooks.s"), "-o", str(hooks_o)], check=True)
+                  objs.append(str(hooks_o))
+
+                  if has_home_ring:
+                      hr_o = bdir / "home_ring.o"
+                      subprocess.run([gcc, "-x", "assembler-with-cpp", *defines, "-c", str(patches / "home_ring.s"), "-o", str(hr_o)], check=True)
+                      objs.append(str(hr_o))
+
+                  elf = bdir / "patch.elf"
+                  usb_reserve = 32 if variant == "switch2" else 8
+                  hid_reserve = 220 if xbox_modern else (200 if xbox_series else 0)
+                  ld_cmd = [
+                      ld, "-N", "-T", str(patches / "link.ld"), "--no-check-sections",
+                      "--defsym", f"wired_usb_ram_reserve={usb_reserve}",
+                      "--defsym", f"elite_hidmap_reserve={hid_reserve}",
+                  ]
+                  for name, addr in bmod.STOCK_SYMS.items():
+                      ld_cmd += ["--defsym", f"{name}={addr:#x}"]
+                  ld_cmd += objs + ["-o", str(elf)]
+                  subprocess.run(ld_cmd, check=True)
+
+                  sec_hdrs = subprocess.check_output([readelf, "-SW", str(elf)], text=True)
+                  alloc_addrs = {}
+                  for line in sec_hdrs.splitlines():
+                      m = re.match(
+                          r"^\s*\[\s*\d+\]\s+(\.\S+)\s+\S+\s+([\da-f]+)\s+[\da-f]+\s+([\da-f]+)\s+[\da-f]+\s+(\S+)",
+                          line,
+                      )
+                      if m:
+                          name, addr, size, flags_s = m.groups()
+                          if "A" in flags_s and int(size, 16):
+                              alloc_addrs[name] = int(addr, 16)
+                  if ".cave_ext" not in alloc_addrs:
+                      sections = [s for s in sections if s[0] != ".cave_ext"]
+                  expected_addrs = {name: bmod.RELOCATED_SECTIONS.get(name, addr) for name, addr, _ in sections}
+                  assert alloc_addrs == expected_addrs, (variant, choice, alloc_addrs, expected_addrs)
+
+                  built = []
+                  summary = []
+                  for sec, flash_addr, max_len in sections:
+                      bin_path = bdir / f"{sec.lstrip('.')}.bin"
+                      subprocess.run([objcopy, "-O", "binary", "-j", sec, str(elf), str(bin_path)], check=True)
+                      blob = bin_path.read_bytes()
+                      assert blob and len(blob) <= max_len, (variant, choice, sec, len(blob), max_len)
+                      built.append({"name": sec, "flash_addr": flash_addr, "data_hex": blob.hex()})
+                      if sec in (".cave", ".cave_elite", ".cave_tail", ".cave_ext"):
+                          summary.append(f"{sec}={len(blob)}/{max_len}")
+                  print(f"{variant:7s} {choice:12s}: " + " ".join(summary))
+                  result["variants"][variant][choice] = built
+
+                  dist_doc = json.loads((root / "dist" / f"u2w-v1.10-{variant}.patch.json").read_text())
+                  dist_secs = dist_doc["sections"] + dist_doc["options"]["xbox"]["choices"][choice]["sections"]
+                  got_map = {s["name"]: (s["flash_addr"], s["data_hex"]) for s in built}
+                  dist_map = {s["name"]: (s["flash_addr"], s["data_hex"]) for s in dist_secs}
+                  assert got_map == dist_map, (variant, choice, "compiled sections do not match dist/")
+
+          (out_dir / "tc32-sections.json").write_text(json.dumps(result, indent=2) + "\n")
+          PY
+
+      - name: Upload compiled open-source sections
+        uses: actions/upload-artifact@v4
+        with:
+          name: u2w-tc32-sections
+          path: out/tc32-sections.json
+          retention-days: 7
