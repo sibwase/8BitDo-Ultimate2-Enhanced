@@ -299,6 +299,7 @@ void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
     S2_WM->hr_ram = boot.home_ring & 0x80u
                   ? (uint16_t)(0x8000u | ((uint16_t)(boot.home_ring & 0x7fu) * 100u))
                   : 0u;
+    u2w_rumble_set_pct(boot.rumble_pct);
 #endif
     S2_STOCK_BT = boot.mode == S2_SLOT_MODE_ELITE ? (uint8_t)(S2_BT_ELITE_LATCH + boot.slot)
                 : (boot.mode == S2_SLOT_MODE_STOCK ? (uint8_t)(1u + boot.slot) : 0u);
@@ -550,6 +551,7 @@ void s2_24g_init_hook(void) {
     S2_WM->hr_ram = b.home_ring & 0x80u
                   ? (uint16_t)(0x8000u | ((uint16_t)(b.home_ring & 0x7fu) * 100u))
                   : 0u;
+    u2w_rumble_set_pct(b.rumble_pct);
 #endif
     uint8_t mode = sel < 3u ? (uint8_t)(sel ^ (sel < 2u))
                             : (uint8_t)((cfg & S2_CFG_24G_MASK) >> S2_CFG_24G_SHIFT);
@@ -681,6 +683,7 @@ void s2_usb_init_hook(void) {
     S2_WM->hr_ram = b.home_ring & 0x80u
                   ? (uint16_t)(0x8000u | ((uint16_t)(b.home_ring & 0x7fu) * 100u))
                   : 0u;
+    u2w_rumble_set_pct(b.rumble_pct);
     s2_usb_check_vbus();
     s2_usb_reinit();
 }
@@ -779,12 +782,32 @@ static void s2_tune_handle(const uint8_t *buf, uint32_t len) {
                 }
             }
         }
+    } else if (cmd == 0x04u || cmd == 0x05u) {
+        uint8_t pct = cmd == 0x05u ? 100u : (len >= 6u ? buf[5] : 0xffu);
+        uint8_t flags = len >= 7u ? buf[6] : 0u;
+        if (pct > 100u) {
+            status = 1u;
+        } else {
+            u2w_rumble_set_pct(pct);
+            if (flags & 1u) {
+                if (s2_cfg_save_rumble(pct)) {
+                    b.rumble_pct = (uint8_t)(pct >= 100u ? 100u : ((pct + 1u) & ~1u));
+                    u2w_rumble_set_pct(b.rumble_pct);
+                } else {
+                    status = 2u;
+                }
+            }
+            if (flags & 2u) {
+                u2w_rumble(200u, 200u, 30u);
+            }
+        }
     } else {
         status = 0xffu; /* unknown cmd */
     }
 
+    extern void stock_fill_bytes(void *dst, unsigned value, unsigned len);
     uint8_t reply[63];
-    for (unsigned i = 0; i < sizeof(reply); i++) reply[i] = 0u;
+    stock_fill_bytes(reply, 0u, sizeof(reply));
     reply[0] = 'U';
     reply[1] = '2';
     reply[2] = 'T';
@@ -796,8 +819,11 @@ static void s2_tune_handle(const uint8_t *buf, uint32_t len) {
     reply[8] = USB_REGS[3];       /* current wired mode */
     reply[9] = b.mode;            /* active BT slot mode */
     reply[10] = b.slot;           /* active BT slot */
-    reply[11] = 0x01u;            /* feature bits: bit 0 = live Home Ring */
+    reply[11] = 0x07u;            /* feature bits: bit0=Home Ring, bit1=Rumble, bit2=Battery */
     reply[12] = b.home_ring;      /* saved flash home_ring_cfg */
+    reply[13] = stock_get_battery_pct(); /* live battery % over cable */
+    reply[14] = u2w_rumble_get_pct();    /* active RAM rumble strength % */
+    reply[15] = b.rumble_pct;            /* saved flash rumble strength % */
     if (USB_REGS[3] == USB_MODE_DINPUT) {
         s2_usb_ep_bufs();
         USB_REGS[1] = 2u;
@@ -832,7 +858,7 @@ void s2_usb_out_hook(const uint8_t *buf, uint32_t len) {
     stock_usb_out(buf, len);
 #endif
     if (USB_REGS[3] && len >= 3u && buf[0] == 5u) {
-        stock_set_rumble(buf[1], buf[2], 0u);
+        u2w_rumble(buf[1], buf[2], 0u);
     }
 }
 

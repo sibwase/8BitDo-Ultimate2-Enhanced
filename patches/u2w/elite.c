@@ -115,6 +115,12 @@ unsigned elite_test_motor_scale(uint8_t strength, uint8_t loop_count) {
 extern int stock_gatt_notify(uint16_t conn, uint16_t handle, const uint8_t *value, int len);
 extern int stock_ble_rumble(void *p);
 extern void stock_set_rumble(uint8_t left, uint8_t right, uint8_t duration);
+#ifndef HOST_TEST
+extern void u2w_rumble(uint8_t left, uint8_t right, uint8_t duration);
+#define ELITE_SET_RUMBLE u2w_rumble
+#else
+#define ELITE_SET_RUMBLE stock_set_rumble
+#endif
 extern const uint8_t stock_hid_map[113], stock_hid_pnp[7];
 extern const uint8_t stock_hid_name[26];
 extern uint8_t elite_map_ram[113], elite_pnp_ram[7];
@@ -286,6 +292,6 @@ int elite_notify_hook(uint16_t conn, uint16_t handle, const uint8_t *value, int 
 int elite_rumble_hook(void *p) {
     if (ELITE_MODE_LATCH < S2_BT_ELITE_LATCH) return stock_ble_rumble(p);
     uint8_t motors[2];
-    if (elite_decode_rumble(p, motors)) stock_set_rumble(motors[0], motors[1], 0u);
+    if (elite_decode_rumble(p, motors)) ELITE_SET_RUMBLE(motors[0], motors[1], 0u);
     return 0;
 }

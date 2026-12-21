@@ -458,6 +458,13 @@ int main(void) {
     assert(s2_cfg_save_home_ring(0u) == 1);
     s2_cfg_load_bt(&b3);
     assert(b3.home_ring == 0u && b3.wired == USB_MODE_SWITCH);
+    /* Saved live rumble strength (byte 41 bits 2..7) preserves wired mode. */
+    assert(b3.rumble_pct == 100u);
+    assert(s2_cfg_save_rumble(120u) == 0);
+    assert(s2_cfg_save_rumble(40u) == 1);
+    s2_cfg_load_bt(&b3);
+    assert(b3.rumble_pct == 40u && b3.wired == USB_MODE_SWITCH);
+    assert(s2_cfg_save_rumble(100u) == 1);
     /* Assign Down (1) + Y (SW1=0) -> mode_changed = 1 */
     assert(s2_resolve_bt_boot(&b2, 1u, S2_SLOT_MODE_SW1) == 1u && b2.slot == 1u && b2.mode == S2_SLOT_MODE_SW1);
     /* Corrupt CRC test */

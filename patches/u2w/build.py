@@ -234,9 +234,9 @@ def main() -> int:
     readelf = str(tc32_bin / "tc32-elf-readelf")
 
     sources = (
-        ("csa2.c", "sw1_gatt.c", "sw1_proto.c", "elite.c")
+        ("csa2.c", "s2_cfg.c", "sw1_gatt.c", "sw1_proto.c", "elite.c")
         if args.variant == "switch1"
-        else ("csa2.c", "s2_gatt.c", "s2_proto.c", "elite.c")
+        else ("csa2.c", "s2_cfg.c", "s2_gatt.c", "s2_proto.c", "elite.c")
     )
     objs: list[str] = []
     for src in sources:
@@ -261,7 +261,7 @@ def main() -> int:
     # Wired RAM below the Elite block: switch2 S2_USB (32 B, +128 B trace) incl. the 8 B
     # wired-mode state at its tail; switch1 only needs that 8 B state.
     usb_reserve = 0 if args.bond_diagnostics else (
-        (160 if args.usb_trace else 32) if args.variant == "switch2" else 8)
+        (160 if args.usb_trace else 32) if args.variant == "switch2" else 12)
     ld_cmd += ["--defsym", f"wired_usb_ram_reserve={usb_reserve}"]
     # Series HID map RAM buffer (198 B, rounded) below the wired state; the stack starts below it.
     ld_cmd += ["--defsym", f"elite_hidmap_reserve={220 if args.xbox_modern else 200 if args.xbox_series else 0}"]

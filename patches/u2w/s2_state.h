@@ -314,9 +314,32 @@ typedef struct {
     uint8_t slot;
     uint8_t mode;
     uint8_t mac_gen;
-    uint8_t wired;           /* record byte 41: saved wired USB mode (USB_MODE_*) */
+    uint8_t wired;           /* record byte 41 bits 0..1: saved wired USB mode (USB_MODE_*) */
     uint8_t home_ring;       /* record byte 31: 0 = flash default, 0x80 | (0..100) = live PWM override */
+    uint8_t rumble_pct;      /* record byte 41 bits 2..7: 0 = 100% default, 1..51 = (code-1)*2% */
 } s2_bt_boot_t;
+
+#define S2_BOND_SECTOR        0x0002b000u
+#define S2_BOND_BACKUP_SECTOR 0x0002c000u
+#define S2_BOND_RECORD_SIZE   108u
+#define S2_MAC_GEN_OFF        32u
+#define S2_MAC_GEN_COUNT      6u
+#define S2_SLOT_MODES_OFF     38u
+#define S2_BOND_MASK_OFF      39u
+#define S2_LAST_SLOTS_OFF     40u
+#define S2_WIRED_OFF          41u
+
+unsigned s2_slot_bond_off(uint8_t slot);
+int      s2_flash_read_bytes(uint32_t addr, uint32_t len, uint8_t *buf);
+int      s2_flash_program(uint32_t addr, uint32_t len, const uint8_t *buf, uint8_t erase_sector);
+int      s2_home_ring_byte_valid(uint8_t v);
+uint8_t  s2_rec_mac_gen(const uint8_t *rec, uint8_t slot);
+uint32_t s2_bond_latest(uint8_t *rec);
+void     s2_rec_decode(const uint8_t *rec, int has_rec, s2_bt_boot_t *b);
+void     s2_prepare_record(uint8_t rec[S2_BOND_RECORD_SIZE], uint32_t latest,
+                           const uint8_t *cur, uint8_t bond_mask);
+int      s2_record_commit(uint32_t latest, const uint8_t *cur, uint8_t rec[S2_BOND_RECORD_SIZE],
+                          const s2_bt_boot_t *b, uint8_t bump_mac);
 
 void s2_bond_load(void);
 uint8_t s2_cfg_load(void);
@@ -324,6 +347,10 @@ void s2_cfg_load_bt(s2_bt_boot_t *b);
 void s2_cfg_save_flags(uint8_t flags);
 int  s2_cfg_save_bt(s2_bt_boot_t *b, uint8_t bump_mac);
 int  s2_cfg_save_home_ring(uint8_t hr_cfg);
+int  s2_cfg_save_rumble(uint8_t pct);
+void u2w_rumble_set_pct(uint8_t pct);
+uint8_t u2w_rumble_get_pct(void);
+void u2w_rumble(uint8_t left, uint8_t right, uint8_t duration);
 uint8_t s2_resolve_bt_boot(s2_bt_boot_t *b, uint8_t dpad, uint8_t face);
 void s2_erase_smp_slot(uint32_t addr);
 void s2_derive_slot_mac(uint8_t mac[6], uint8_t bt_slot, uint8_t mac_gen);
