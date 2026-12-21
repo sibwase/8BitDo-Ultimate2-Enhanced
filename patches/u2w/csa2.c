@@ -796,6 +796,13 @@ static int u2t_try_send_reply(void) {
     reply[13] = stock_get_battery_pct(); /* live battery % over cable */
     reply[14] = u2w_rumble_get_pct();    /* active RAM rumble strength % */
     reply[15] = b.rumble_pct;            /* saved flash rumble strength % */
+#ifdef HOST_TEST
+    reply[16] = 0u;
+#else
+    /* .elite_map_len at 0x1b92c: 198 = Series X|S, 219 = Elite 2, 113 = Elite 2 Legacy */
+    uint8_t map_len = *(const volatile uint8_t *)0x0001b92cu;
+    reply[16] = map_len == 198u ? 1u : (map_len == 219u ? 2u : (map_len == 113u ? 3u : 0u));
+#endif
     s2_usb_ep_bufs();
     USB_REGS[1] = 2u;
     if (stock_usb_ep4_send(reply, 63u, 0x02u)) {
