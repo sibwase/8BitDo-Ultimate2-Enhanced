@@ -592,6 +592,7 @@ static void s2_usb_check_vbus(void) {
         USB_REGS[3] = 0u;
         w->state = 0u;
         w->save = 0u;
+        REG8(0x00847f55u) = 0u;
         return;
     }
     if (w->state || USB_REGS[1] || USB_REGS[3]) return;
@@ -678,6 +679,7 @@ void s2_usb_init_hook(void) {
      * above the RAM stock clears at reset, so drop any stale attach state first. */
     S2_WM->state = 0u;
     S2_WM->save = 0u;
+    REG8(0x00847f55u) = 0u;
     s2_bt_boot_t b;
     s2_cfg_load_bt(&b);
     S2_WM->hr_ram = b.home_ring & 0x80u
@@ -711,6 +713,19 @@ static void s2_usb_imu_poll(void) {
     }
 }
 
+#ifdef SW1_MODE
+#define S2_TUNE_CODE
+#define S2_TUNE_VARIANT 1u
+#else
+#define S2_TUNE_CODE __attribute__((section(".cave.ext.text"), noinline))
+#define S2_TUNE_VARIANT 2u
+#endif
+
+#define U2T_PEND_CMD REG8(0x00847f55u) /* 0x80 | cmd while 0x02 reply awaits EP4 */
+#define U2T_PEND_STS REG8(0x00847f56u)
+
+S2_TUNE_CODE static int u2t_try_send_reply(void);
+
 /* Hooked at 0xd9a8 (replaces `tjl 0x112c0`). */
 void s2_usb_poll_hook(void) {
     if (USB_REGS[3]) {
@@ -730,7 +745,8 @@ void s2_usb_poll_hook(void) {
 #endif
     } else if (USB_REGS[1] == 2u) {
         s2_usb_ep_bufs();
-        stock_input_report();
+        if (REG8(0x00847f55u)) (void)u2t_try_send_reply();
+        else stock_input_report();
     }
 }
 
@@ -738,72 +754,28 @@ void s2_usb_poll_hook(void) {
 int s2_dinput_notify_hook(uint32_t conn, uint32_t handle, const uint8_t *value, int len) {
     /* Only the D-Input latch sends stock 34-byte reports; Switch mode (2) has its own path. */
     if (USB_REGS[3] == USB_MODE_DINPUT && USB_REGS[12]) {
+        if (REG8(0x00847f55u)) {
+            (void)u2t_try_send_reply();
+            return 1; /* yield EP4 to pending U2T reply */
+        }
         return stock_usb_ep4_send(value, 33u, 1u);
     }
     return elite_entry_notify(conn, handle, value, len);
 }
 
-#ifdef SW1_MODE
-#define S2_TUNE_CODE
-#define S2_TUNE_VARIANT 1u
-#else
-#define S2_TUNE_CODE __attribute__((section(".cave.ext.text"), noinline))
-#define S2_TUNE_VARIANT 2u
-#endif
-
 S2_TUNE_CODE
-static void s2_tune_handle(const uint8_t *buf, uint32_t len) {
-    uint8_t cmd = buf[4];
-    uint8_t status = 0u;
+static int u2t_try_send_reply(void) {
+    if (USB_REGS[3] != USB_MODE_DINPUT) {
+        U2T_PEND_CMD = 0u;
+        return 0;
+    }
+    uint8_t cmd = U2T_PEND_CMD & 0x7fu;
+    uint8_t status = U2T_PEND_STS;
     uint8_t hr_active = (S2_WM->hr_ram & 0x8000u)
                       ? (uint8_t)(0x80u | (uint8_t)(((uint32_t)(S2_WM->hr_ram & 0x3fffu) * 656u) >> 16))
                       : 0u;
     s2_bt_boot_t b;
     s2_cfg_load_bt(&b);
-
-    if (cmd == 0x01u) {
-        /* GET_INFO: no mutation */
-    } else if (cmd == 0x02u || cmd == 0x03u) {
-        uint8_t hr_cfg = cmd == 0x03u ? 0u : (len >= 6u ? buf[5] : 0xffu);
-        uint8_t flags = len >= 7u ? buf[6] : 0u;
-        if (hr_cfg != 0u && ((hr_cfg & 0x80u) == 0u || (hr_cfg & 0x7fu) > 100u)) {
-            status = 1u; /* bad arg */
-        } else {
-            S2_WM->hr_ram = (hr_cfg & 0x80u)
-                          ? (uint16_t)(0x8000u | ((uint16_t)(hr_cfg & 0x7fu) * 100u))
-                          : 0u;
-            hr_active = hr_cfg;
-            home_ring_set(1);
-            if (flags & 1u) {
-                if (s2_cfg_save_home_ring(hr_cfg)) {
-                    b.home_ring = hr_cfg;
-                } else {
-                    status = 2u; /* flash save failed */
-                }
-            }
-        }
-    } else if (cmd == 0x04u || cmd == 0x05u) {
-        uint8_t pct = cmd == 0x05u ? 100u : (len >= 6u ? buf[5] : 0xffu);
-        uint8_t flags = len >= 7u ? buf[6] : 0u;
-        if (pct > 100u) {
-            status = 1u;
-        } else {
-            u2w_rumble_set_pct(pct);
-            if (flags & 1u) {
-                if (s2_cfg_save_rumble(pct)) {
-                    b.rumble_pct = (uint8_t)(pct >= 100u ? 100u : ((pct + 1u) & ~1u));
-                    u2w_rumble_set_pct(b.rumble_pct);
-                } else {
-                    status = 2u;
-                }
-            }
-            if (flags & 2u) {
-                u2w_rumble(200u, 200u, 30u);
-            }
-        }
-    } else {
-        status = 0xffu; /* unknown cmd */
-    }
 
     extern void stock_fill_bytes(void *dst, unsigned value, unsigned len);
     uint8_t reply[63];
@@ -824,11 +796,57 @@ static void s2_tune_handle(const uint8_t *buf, uint32_t len) {
     reply[13] = stock_get_battery_pct(); /* live battery % over cable */
     reply[14] = u2w_rumble_get_pct();    /* active RAM rumble strength % */
     reply[15] = b.rumble_pct;            /* saved flash rumble strength % */
-    if (USB_REGS[3] == USB_MODE_DINPUT) {
-        s2_usb_ep_bufs();
-        USB_REGS[1] = 2u;
-        (void)stock_usb_ep4_send(reply, 63u, 0x02u);
+    s2_usb_ep_bufs();
+    USB_REGS[1] = 2u;
+    if (stock_usb_ep4_send(reply, 63u, 0x02u)) {
+        U2T_PEND_CMD = 0u;
+        return 1;
     }
+    return 0;
+}
+
+S2_TUNE_CODE
+static void s2_tune_handle(const uint8_t *buf, uint32_t len) {
+    uint8_t cmd = buf[4];
+    uint8_t status = 0u;
+
+    if (cmd == 0x01u) {
+        /* GET_INFO: no mutation */
+    } else if (cmd == 0x02u || cmd == 0x03u) {
+        uint8_t hr_cfg = cmd == 0x03u ? 0u : (len >= 6u ? buf[5] : 0xffu);
+        uint8_t flags = len >= 7u ? buf[6] : 0u;
+        if (hr_cfg != 0u && ((hr_cfg & 0x80u) == 0u || (hr_cfg & 0x7fu) > 100u)) {
+            status = 1u; /* bad arg */
+        } else {
+            S2_WM->hr_ram = (hr_cfg & 0x80u)
+                          ? (uint16_t)(0x8000u | ((uint16_t)(hr_cfg & 0x7fu) * 100u))
+                          : 0u;
+            home_ring_set(1);
+            if ((flags & 1u) && !s2_cfg_save_home_ring(hr_cfg)) {
+                status = 2u; /* flash save failed */
+            }
+        }
+    } else if (cmd == 0x04u || cmd == 0x05u) {
+        uint8_t pct = cmd == 0x05u ? 100u : (len >= 6u ? buf[5] : 0xffu);
+        uint8_t flags = len >= 7u ? buf[6] : 0u;
+        if (pct > 100u) {
+            status = 1u;
+        } else {
+            u2w_rumble_set_pct(pct);
+            if ((flags & 1u) && !s2_cfg_save_rumble(pct)) {
+                status = 2u;
+            }
+            if (flags & 2u) {
+                u2w_rumble(200u, 200u, 30u);
+            }
+        }
+    } else {
+        status = 0xffu; /* unknown cmd */
+    }
+
+    U2T_PEND_CMD = (uint8_t)(0x80u | (cmd & 0x7fu));
+    U2T_PEND_STS = status;
+    (void)u2t_try_send_reply();
 }
 
 /* Hooked at 0x13b0e (replaces `tjl 0x10ea0`). */
