@@ -207,6 +207,10 @@ def find_app_candidates(path: str | None = None) -> list[dict]:
     return out
 
 
+class DeviceStatusError(RuntimeError):
+    """Raised when the bootloader returns a non-zero status (do not retry)."""
+
+
 class BootDongle:
     def __init__(self, dev_info: dict, *, timeout_ms: int = 2000, retries: int = 3):
         self.info = dev_info
@@ -276,11 +280,13 @@ class BootDongle:
                 status = int.from_bytes(raw[2:4], "little")
                 echo = int.from_bytes(raw[4:6], "little")
                 if status != 0:
-                    raise RuntimeError(f"device error status {status:#06x} for cmd {cmd:#06x}")
+                    raise DeviceStatusError(f"device error status {status:#06x} for cmd {cmd:#06x}")
                 if echo != cmd:
                     last = ValueError(f"reply echoed {echo:#06x}, expected {cmd:#06x}")
                     continue
                 return raw[HEADER_LEN:]
+            except DeviceStatusError:
+                raise
             except Exception as exc:
                 last = exc
         raise RuntimeError(f"cmd {cmd:#06x} failed after {attempts} attempt(s): {last}")

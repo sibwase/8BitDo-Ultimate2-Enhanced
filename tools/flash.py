@@ -220,9 +220,11 @@ def main() -> int:
                         "  Remove or move the corrupt file, or pass a different --backup-out path."
                     )
                 print(f"verified existing stock v1.10 backup at {args.backup_out}")
-            else:
+            elif args.execute:
                 atomic_write_bytes(args.backup_out, stock, mode=0o600)
                 print(f"saved stock v1.10 backup to {args.backup_out}")
+            else:
+                print(f"dry run: would save stock v1.10 backup to {args.backup_out} when run with --execute")
         elif cur_sha != STOCK_IMAGE_SHA256:
             try:
                 validate_and_fix_image(bytearray(cur_app), stock, fix_sums=False)

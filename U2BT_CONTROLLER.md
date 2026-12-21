@@ -54,7 +54,7 @@ With the rear slider in the **Bluetooth** position (from off, chords accepted du
    ```bash
    pip install hidapi
    ```
-   *(On Linux, you may need `sudo` or a `udev` rule granting access to `2dc8:3208`.)*
+   *(On Linux, you may need `sudo` or a `udev` rule granting access to `2dc8:3208`, e.g. `SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2dc8", ATTRS{idProduct}=="3208", MODE="0660", TAG+="uaccess"`.)*
 3. **No compiler needed to flash:** [dist/u2bt-controller-v2.01-elite.patch.json](dist/u2bt-controller-v2.01-elite.patch.json) contains the precompiled ARM Thumb cave and HID Report 1 descriptor.
 
 ## Flashing Instructions

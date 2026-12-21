@@ -837,7 +837,7 @@ static void s2_tune_handle(const uint8_t *buf, uint32_t len) {
                 status = 2u;
             }
             if (flags & 2u) {
-                u2w_rumble(200u, 200u, 30u);
+                u2w_rumble(200u, 200u, 100u); /* 100 * 10 ms stock motor tick = 1.0 s */
             }
         }
     } else {
@@ -956,7 +956,9 @@ void s2_usb_setup_hook(uint32_t data_stage) {
     }
     stock_usb_ctrl_send(); /* resets the EP0 FIFO pointer and queues the next <=8 B */
 #ifdef S2_USB_TRACE
-    if (USB_SETUP[1] == 0x7fu) S2_TRACE[0] = 0u; /* the first 8 B are queued: clear for next run */
+    if (USB_SETUP[1] == 0x7fu && *(volatile uint16_t *)0x00846542u == 0u) {
+        S2_TRACE[0] = 0u; /* final packet queued: clear for next run */
+    }
 #endif
 }
 
