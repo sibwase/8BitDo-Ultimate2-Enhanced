@@ -449,6 +449,15 @@ int main(void) {
     s2_bt_boot_t b3 = { 0 };
     s2_cfg_load_bt(&b3);
     assert(b3.wired == USB_MODE_SWITCH && b3.slot == 3u);
+    /* Saved live Home Ring brightness (record byte 31) round-trips and rejects bad values. */
+    assert(b3.home_ring == 0u);
+    assert(s2_cfg_save_home_ring(0x80u | 105u) == 0);
+    assert(s2_cfg_save_home_ring(0x80u | 25u) == 1);
+    s2_cfg_load_bt(&b3);
+    assert(b3.home_ring == (0x80u | 25u) && b3.wired == USB_MODE_SWITCH && b3.slot == 3u);
+    assert(s2_cfg_save_home_ring(0u) == 1);
+    s2_cfg_load_bt(&b3);
+    assert(b3.home_ring == 0u && b3.wired == USB_MODE_SWITCH);
     /* Assign Down (1) + Y (SW1=0) -> mode_changed = 1 */
     assert(s2_resolve_bt_boot(&b2, 1u, S2_SLOT_MODE_SW1) == 1u && b2.slot == 1u && b2.mode == S2_SLOT_MODE_SW1);
     /* Corrupt CRC test */

@@ -704,6 +704,22 @@ int main(void) {
     assert(s2_cfg_save_bt(&loaded, 0u) == 1);
     s2_cfg_load_bt(&loaded);
     assert(loaded.wired == 0u && loaded.cfg == slot2_flags);
+    /* Saved live Home Ring brightness (record byte 31) round-trips, rejects bad values, survives saves. */
+    assert(loaded.home_ring == 0u);
+    assert(s2_cfg_save_home_ring(0x7fu) == 0);
+    assert(s2_cfg_save_home_ring(0x80u | 101u) == 0);
+    assert(s2_cfg_save_home_ring(0x80u | 15u) == 1);
+    s2_cfg_load_bt(&loaded);
+    assert(loaded.home_ring == (0x80u | 15u) && loaded.cfg == slot2_flags);
+    s2_cfg_save_flags(slot2_flags | (2u << S2_CFG_24G_SHIFT));
+    s2_cfg_load_bt(&loaded);
+    assert(loaded.home_ring == (0x80u | 15u));
+    assert(s2_cfg_save_home_ring(0u) == 1);
+    s2_cfg_load_bt(&loaded);
+    assert(loaded.home_ring == 0u && loaded.cfg == (slot2_flags | (2u << S2_CFG_24G_SHIFT)));
+    s2_cfg_save_flags(slot2_flags);
+    s2_cfg_load_bt(&loaded);
+    assert(loaded.home_ring == 0u && loaded.cfg == slot2_flags);
     /* Bumping Pair MAC for Slot 2 increments only Slot 2; other slots stay 0. */
     assert(s2_cfg_save_bt(&b, 1u) == 1 && b.mac_gen == 1u);
     assert(s2_cfg_save_bt(&b, 1u) == 1 && b.mac_gen == 2u);
@@ -737,7 +753,7 @@ int main(void) {
     /* Verify universal D-pad slot resolution: recall, assign, and per-mode last-used shortcuts. */
     {
         s2_bt_boot_t r = { (1u << S2_CFG_24G_SHIFT), S2_DEFAULT_SLOT_MODES, 0u,
-                           S2_DEFAULT_LAST_MODE_SLOTS, 0u, S2_SLOT_MODE_STOCK, 0u, 0u };
+                           S2_DEFAULT_LAST_MODE_SLOTS, 0u, S2_SLOT_MODE_STOCK, 0u, 0u, 0u };
 
         /* Recall Down (Stock) -> records Down as last Stock slot */
         assert(s2_resolve_bt_boot(&r, 1u, 0xffu) == 0u);

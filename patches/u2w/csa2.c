@@ -105,6 +105,7 @@ extern int  stock_usb_vbus_poll(int update);
 extern void stock_usb_out(const uint8_t *buf, uint32_t len);
 extern int  stock_usb_ep4_send(const uint8_t *buf, uint32_t len, uint8_t report_id);
 extern void stock_set_rumble(uint8_t left, uint8_t right, uint8_t duration);
+extern void home_ring_set(int on);
 /* Fixed entry stubs at the start of .cave_elite (hooks.s). */
 extern int  elite_entry_notify(uint32_t conn, uint32_t handle, const uint8_t *value, int len);
 extern uint8_t stock_is_non_ble(void);
@@ -293,6 +294,11 @@ void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
     if (boot.mode == S2_SLOT_MODE_S2) {
         mac[1] ^= 0x08u;
     }
+#endif
+#ifndef S2_BOND_DIAGNOSTICS
+    S2_WM->hr_ram = boot.home_ring & 0x80u
+                  ? (uint16_t)(0x8000u | ((uint16_t)(boot.home_ring & 0x7fu) * 100u))
+                  : 0u;
 #endif
     S2_STOCK_BT = boot.mode == S2_SLOT_MODE_ELITE ? (uint8_t)(S2_BT_ELITE_LATCH + boot.slot)
                 : (boot.mode == S2_SLOT_MODE_STOCK ? (uint8_t)(1u + boot.slot) : 0u);
@@ -537,7 +543,14 @@ void s2_24g_init_hook(void) {
 #else
     uint8_t sel = s2_scan_cols(k24gCols, 3u, 0x02u);
 #endif
-    uint8_t cfg = s2_cfg_load();
+    s2_bt_boot_t b;
+    s2_cfg_load_bt(&b);
+    uint8_t cfg = b.cfg;
+#ifndef S2_BOND_DIAGNOSTICS
+    S2_WM->hr_ram = b.home_ring & 0x80u
+                  ? (uint16_t)(0x8000u | ((uint16_t)(b.home_ring & 0x7fu) * 100u))
+                  : 0u;
+#endif
     uint8_t mode = sel < 3u ? (uint8_t)(sel ^ (sel < 2u))
                             : (uint8_t)((cfg & S2_CFG_24G_MASK) >> S2_CFG_24G_SHIFT);
     if (mode > 2u) mode = 0u;
@@ -600,6 +613,12 @@ static void s2_usb_check_vbus(void) {
 }
 
 static void s2_usb_ep_bufs(void) {
+    if (USB_REGS[3] == USB_MODE_DINPUT) {
+        /* Give EP4 IN (34 B D-Input + 64 B vendor 0x02 reply) and EP5 OUT (0x81) 64 B each. */
+        REG8(0x0080012cu) = 0x00u;
+        REG8(0x0080012du) = 0x40u;
+        return;
+    }
     if (USB_REGS[3] != USB_MODE_SWITCH) return;
 #ifdef SW1_MODE
     /* Stock USB init packs EP4 @0x50 and EP5 @0x70 (32 B each), so 64 B Switch IN reports
@@ -657,6 +676,11 @@ void s2_usb_init_hook(void) {
      * above the RAM stock clears at reset, so drop any stale attach state first. */
     S2_WM->state = 0u;
     S2_WM->save = 0u;
+    s2_bt_boot_t b;
+    s2_cfg_load_bt(&b);
+    S2_WM->hr_ram = b.home_ring & 0x80u
+                  ? (uint16_t)(0x8000u | ((uint16_t)(b.home_ring & 0x7fu) * 100u))
+                  : 0u;
     s2_usb_check_vbus();
     s2_usb_reinit();
 }
@@ -702,6 +726,7 @@ void s2_usb_poll_hook(void) {
         s2_usb_poll();
 #endif
     } else if (USB_REGS[1] == 2u) {
+        s2_usb_ep_bufs();
         stock_input_report();
     }
 }
@@ -715,9 +740,80 @@ int s2_dinput_notify_hook(uint32_t conn, uint32_t handle, const uint8_t *value, 
     return elite_entry_notify(conn, handle, value, len);
 }
 
+#ifdef SW1_MODE
+#define S2_TUNE_CODE
+#define S2_TUNE_VARIANT 1u
+#else
+#define S2_TUNE_CODE __attribute__((section(".cave.ext.text"), noinline))
+#define S2_TUNE_VARIANT 2u
+#endif
+
+S2_TUNE_CODE
+static void s2_tune_handle(const uint8_t *buf, uint32_t len) {
+    uint8_t cmd = buf[4];
+    uint8_t status = 0u;
+    uint8_t hr_active = (S2_WM->hr_ram & 0x8000u)
+                      ? (uint8_t)(0x80u | (uint8_t)(((uint32_t)(S2_WM->hr_ram & 0x3fffu) * 656u) >> 16))
+                      : 0u;
+    s2_bt_boot_t b;
+    s2_cfg_load_bt(&b);
+
+    if (cmd == 0x01u) {
+        /* GET_INFO: no mutation */
+    } else if (cmd == 0x02u || cmd == 0x03u) {
+        uint8_t hr_cfg = cmd == 0x03u ? 0u : (len >= 6u ? buf[5] : 0xffu);
+        uint8_t flags = len >= 7u ? buf[6] : 0u;
+        if (hr_cfg != 0u && ((hr_cfg & 0x80u) == 0u || (hr_cfg & 0x7fu) > 100u)) {
+            status = 1u; /* bad arg */
+        } else {
+            S2_WM->hr_ram = (hr_cfg & 0x80u)
+                          ? (uint16_t)(0x8000u | ((uint16_t)(hr_cfg & 0x7fu) * 100u))
+                          : 0u;
+            hr_active = hr_cfg;
+            home_ring_set(1);
+            if (flags & 1u) {
+                if (s2_cfg_save_home_ring(hr_cfg)) {
+                    b.home_ring = hr_cfg;
+                } else {
+                    status = 2u; /* flash save failed */
+                }
+            }
+        }
+    } else {
+        status = 0xffu; /* unknown cmd */
+    }
+
+    uint8_t reply[63];
+    for (unsigned i = 0; i < sizeof(reply); i++) reply[i] = 0u;
+    reply[0] = 'U';
+    reply[1] = '2';
+    reply[2] = 'T';
+    reply[3] = cmd;
+    reply[4] = status;
+    reply[5] = 1u;                /* U2T protocol v1 */
+    reply[6] = S2_TUNE_VARIANT;   /* 1 = switch1, 2 = switch2 */
+    reply[7] = hr_active;         /* active RAM home_ring_cfg */
+    reply[8] = USB_REGS[3];       /* current wired mode */
+    reply[9] = b.mode;            /* active BT slot mode */
+    reply[10] = b.slot;           /* active BT slot */
+    reply[11] = 0x01u;            /* feature bits: bit 0 = live Home Ring */
+    reply[12] = b.home_ring;      /* saved flash home_ring_cfg */
+    if (USB_REGS[3] == USB_MODE_DINPUT) {
+        s2_usb_ep_bufs();
+        USB_REGS[1] = 2u;
+        (void)stock_usb_ep4_send(reply, 63u, 0x02u);
+    }
+}
+
 /* Hooked at 0x13b0e (replaces `tjl 0x10ea0`). */
+S2_TUNE_CODE
 void s2_usb_out_hook(const uint8_t *buf, uint32_t len) {
     if (len >= 2u) S2_WM->confirmed = 1u; /* host data: XInput LED/rumble, Switch 0x80/0x01 */
+    if (USB_REGS[3] == USB_MODE_DINPUT && len >= 5u &&
+        buf[0] == 0x81u && buf[1] == 'U' && buf[2] == '2' && buf[3] == 'T') {
+        s2_tune_handle(buf, len);
+        return;
+    }
 #ifdef SW1_MODE
     if (USB_REGS[3] == USB_MODE_SWITCH) {
         sw1_usb_out(buf, len);

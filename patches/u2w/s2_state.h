@@ -166,6 +166,7 @@ typedef struct {
     uint8_t  confirmed;  /* host traffic seen for the current persona */
     uint8_t  save;       /* 0x80 | mode: wired mode to store in the record */
     uint16_t t0;         /* (REG_SYSTEM_TICK >> 10) at attach / last probe step */
+    uint16_t hr_ram;     /* 0x847f5e: 0 = flash default; 0x8000 | ticks (0..10000) = live override */
 } s2_wm_t;
 #ifdef HOST_TEST
 extern s2_wm_t g_s2_wm_test_state;
@@ -314,6 +315,7 @@ typedef struct {
     uint8_t mode;
     uint8_t mac_gen;
     uint8_t wired;           /* record byte 41: saved wired USB mode (USB_MODE_*) */
+    uint8_t home_ring;       /* record byte 31: 0 = flash default, 0x80 | (0..100) = live PWM override */
 } s2_bt_boot_t;
 
 void s2_bond_load(void);
@@ -321,6 +323,7 @@ uint8_t s2_cfg_load(void);
 void s2_cfg_load_bt(s2_bt_boot_t *b);
 void s2_cfg_save_flags(uint8_t flags);
 int  s2_cfg_save_bt(s2_bt_boot_t *b, uint8_t bump_mac);
+int  s2_cfg_save_home_ring(uint8_t hr_cfg);
 uint8_t s2_resolve_bt_boot(s2_bt_boot_t *b, uint8_t dpad, uint8_t face);
 void s2_erase_smp_slot(uint32_t addr);
 void s2_derive_slot_mac(uint8_t mac[6], uint8_t bt_slot, uint8_t mac_gen);

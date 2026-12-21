@@ -34,6 +34,19 @@
 home_ring_set:
     tcmp    r0, #0
     tjeq    home_ring_duty_off
+#ifndef S2_BOND_DIAGNOSTICS
+    tloadr  r3, home_ring_ram
+    tloadrh r1, [r3, #0]
+    tshftr  r2, r1, #15
+    tcmp    r2, #0
+    tjeq    home_ring_use_default
+    tshftl  r1, r1, #18
+    tshftr  r1, r1, #18
+    tloadr  r0, home_ring_duty_zero
+    tor     r0, r1
+    tj      home_ring_store
+home_ring_use_default:
+#endif
     tloadr  r0, home_ring_duty_on
     tj      home_ring_store
 home_ring_duty_off:
@@ -119,6 +132,9 @@ home_ring_pin:          .word 0x120
 home_ring_oen:          .word 0x80058a
 home_ring_en:           .word 0x800780
 home_ring_pwm5:         .word 0x8007a8
+#ifndef S2_BOND_DIAGNOSTICS
+home_ring_ram:          .word 0x847f5e
+#endif
 home_ring_duty_on:      .word 0x27102710
 home_ring_duty_zero:    .word 0x27100000
 home_ring_ret_f5c0:     .word 0xf5c0

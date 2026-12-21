@@ -802,7 +802,7 @@ void s2_on_ble_connect(void) {
  *   27:     generation
  *   28..29: CRC-16
  *   30:     mode flags (S2_CFG_*)
- *   31:     0 (reserved)
+ *   31:     home_ring (0 = flash default, 0x80 | 0..100 = live PWM override; older builds write 0)
  *   32..37: mac_gen[0..5]
  *   38:     slot_modes (2 bits/slot)
  *   39:     s2_bond_mask (bits 0..3)
@@ -911,10 +911,17 @@ static uint16_t s2_bond_crc(const uint8_t *rec) {
     if (rec[26] >= 3u) {
         crc = s2_crc16_byte(crc, rec[30]);
     }
+    if (rec[26] >= 6u && rec[31] != 0u) {
+        crc = s2_crc16_byte(crc, rec[31]);
+    }
     for (unsigned i = 0; i < s2_rec_crc_extra_len(rec[26]); i++) {
         crc = s2_crc16_byte(crc, rec[S2_MAC_GEN_OFF + i]);
     }
     return crc;
+}
+
+static int s2_home_ring_byte_valid(uint8_t v) {
+    return v == 0u || ((v & 0x80u) != 0u && (v & 0x7fu) <= 100u);
 }
 
 static int s2_bond_valid(const uint8_t *rec) {
@@ -925,7 +932,8 @@ static int s2_bond_valid(const uint8_t *rec) {
         return rec[27] == s2_bond_checksum(rec);
     }
     uint16_t crc = (uint16_t)rec[28] | ((uint16_t)rec[29] << 8);
-    return (rec[26] >= 2u && rec[26] <= 6u) && rec[31] == 0u && crc == s2_bond_crc(rec);
+    int hr_ok = rec[26] >= 6u ? s2_home_ring_byte_valid(rec[31]) : (rec[31] == 0u);
+    return (rec[26] >= 2u && rec[26] <= 6u) && hr_ok && crc == s2_bond_crc(rec);
 }
 
 static uint8_t s2_bond_generation(const uint8_t *rec) {
@@ -968,6 +976,7 @@ static void s2_rec_decode(const uint8_t *rec, int has_rec, s2_bt_boot_t *b) {
     uint8_t bond_mask = 0u;
     uint8_t last_slots = S2_DEFAULT_LAST_MODE_SLOTS;
     uint8_t wired = 0u;
+    uint8_t home_ring = 0u;
 
     if (has_rec) {
         if (rec[26] >= 6u) {
@@ -975,6 +984,7 @@ static void s2_rec_decode(const uint8_t *rec, int has_rec, s2_bt_boot_t *b) {
             bond_mask = rec[S2_BOND_MASK_OFF] & 0x0fu;
             last_slots = rec[S2_LAST_SLOTS_OFF];
             wired = rec[S2_WIRED_OFF] & 3u;
+            home_ring = s2_home_ring_byte_valid(rec[31]) ? rec[31] : 0u;
         } else {
             if (s2_rec_has_bond(rec)) bond_mask = (1u << 3);
             uint8_t bt_mode = flags & (S2_CFG_BT_STOCK | S2_CFG_BT_ELITE);
@@ -997,6 +1007,7 @@ static void s2_rec_decode(const uint8_t *rec, int has_rec, s2_bt_boot_t *b) {
     b->s2_bond_mask = bond_mask;
     b->last_mode_slots = last_slots;
     b->wired = wired;
+    b->home_ring = home_ring;
     b->slot = (uint8_t)((flags & S2_CFG_BT_SLOT_MASK) >> S2_CFG_BT_SLOT_SHIFT);
     b->mode = s2_slot_mode_get(slot_modes, b->slot);
     b->mac_gen = has_rec ? s2_rec_mac_gen(rec, b->slot) : 0u;
@@ -1087,6 +1098,7 @@ static int s2_record_commit(uint32_t latest, const uint8_t *cur, uint8_t rec[S2_
     rec[26] = 6u;
     rec[27] = latest ? (uint8_t)(s2_bond_generation(cur) + 1u) : 0u;
     rec[30] = (uint8_t)((b->cfg & S2_CFG_MODE_MASK) | ((b->s2_bond_mask & (1u << 3)) ? S2_CFG_HAS_BOND : 0u));
+    rec[31] = s2_home_ring_byte_valid(b->home_ring) ? b->home_ring : 0u;
     uint16_t crc = s2_bond_crc(rec);
     rec[28] = (uint8_t)crc;
     rec[29] = (uint8_t)(crc >> 8);
@@ -1123,13 +1135,22 @@ int s2_cfg_save_bt(s2_bt_boot_t *b, uint8_t bump_mac) {
     if (!bump_mac && latest && cur[26] >= 6u &&
         s2_rec_mode_flags(cur) == flags && cur[S2_SLOT_MODES_OFF] == b->slot_modes &&
         (cur[S2_BOND_MASK_OFF] & 0x0fu) == mask && cur[S2_LAST_SLOTS_OFF] == b->last_mode_slots &&
-        cur[S2_WIRED_OFF] == b->wired) {
+        cur[S2_WIRED_OFF] == b->wired && cur[31] == b->home_ring) {
         return 1;
     }
 
     uint8_t rec[S2_BOND_RECORD_SIZE];
     s2_prepare_record(rec, latest, cur, mask);
     return s2_record_commit(latest, cur, rec, b, bump_mac);
+}
+
+S2_EXT_CODE
+int s2_cfg_save_home_ring(uint8_t hr_cfg) {
+    if (!s2_home_ring_byte_valid(hr_cfg)) return 0;
+    s2_bt_boot_t b;
+    s2_cfg_load_bt(&b);
+    b.home_ring = hr_cfg;
+    return s2_cfg_save_bt(&b, 0u);
 }
 
 void s2_cfg_save_flags(uint8_t flags) {
