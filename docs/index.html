@@ -1,0 +1,467 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>8BitDo Ultimate 2 Enhanced — Web Flasher</title>
+  <meta name="description" content="Unofficial WebHID firmware patcher, live tuning, backup manager, and diagnostics for the 8BitDo Ultimate 2 Wireless (v1.10).">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <strong>8BitDo Ultimate 2 Enhanced</strong>
+        <span class="subtitle">Unofficial · v1.10</span>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Sections">
+        <button class="tab active" id="tab-btn-firmware" role="tab" aria-selected="true" aria-controls="panel-firmware" type="button">Firmware</button>
+        <button class="tab" id="tab-btn-tuning" role="tab" aria-selected="false" aria-controls="panel-tuning" type="button">Tuning</button>
+        <button class="tab" id="tab-btn-diagnostics" role="tab" aria-selected="false" aria-controls="panel-diagnostics" type="button">Diagnostics</button>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="seg xs" id="gp-switcher" role="radiogroup" aria-label="Active controller" hidden></div>
+        <span class="badge" id="conn-badge"><i></i><span id="conn-text">Not connected</span></span>
+        <button id="help-open" class="btn ghost sm" type="button">Help</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="banner warn" id="nohid-banner" hidden>
+      <div>
+        <h2>WebHID is not available in this browser</h2>
+        <p>Direct flashing, live tuning, and IMU inspection require a Chromium browser (Chrome, Edge, Brave, Opera). Offline patching, CLI commands, and Diagnostics still work.</p>
+      </div>
+    </section>
+
+    <div id="panel-firmware" role="tabpanel" aria-labelledby="tab-btn-firmware">
+      <section class="card hero">
+        <div class="hero-main">
+          <div class="hero-art" id="hero-pad-art" aria-hidden="true"></div>
+          <div class="hero-text">
+            <h1 id="fw-title">No controller connected</h1>
+            <p class="muted" id="fw-note">Power off, hold <strong>LB + RB</strong>, and plug in USB to enter boot mode (<code>2dc8:3208</code>).</p>
+            <div class="chips" id="fw-chips" hidden></div>
+          </div>
+          <div class="actions">
+            <button id="connect-btn" class="btn primary" type="button">Connect Bootloader…</button>
+            <button id="read-btn" class="btn secondary" type="button" disabled>Read Again</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card step-card">
+        <div class="card-head">
+          <h2><span class="step">1</span>Back Up</h2>
+          <span class="pill">Read-only</span>
+        </div>
+        <p class="muted">Save your stock v1.10 image (<code>0x23800</code> B) to this browser and download a copy before flashing.</p>
+        <p class="muted">Already on custom firmware with a saved backup? Skip to Step 2 &amp; 3.</p>
+        <div class="actions">
+          <button id="backup-btn" class="btn secondary job" type="button">Back Up Stock v1.10</button>
+          <button id="backup-full-btn" class="btn ghost job" type="button">Full 512 KiB Dump</button>
+          <button id="backups-open-btn" class="btn ghost" type="button">Your Backups…</button>
+          <span class="muted sm" id="backup-status"></span>
+        </div>
+      </section>
+
+      <div class="fw-grid">
+        <section class="card">
+          <div class="card-head">
+            <h2><span class="step">2</span>Options</h2>
+            <span class="pill">Flash-time</span>
+          </div>
+
+          <div class="opt-stack">
+            <div class="opt-group">
+              <label class="opt-label">Switch mode variant</label>
+              <div class="seg seg-fill" role="radiogroup" aria-label="Switch mode variant" id="opt-variant">
+                <button type="button" class="on" data-value="switch2">Switch 2 Pro</button>
+                <button type="button" data-value="switch1">Switch 1 Pro</button>
+              </div>
+              <small class="muted">Switch 2: Pro 2 BLE &amp; USB. Switch 1: BLE (macOS/Linux/PC) &amp; wired Switch 1.</small>
+            </div>
+
+            <div class="opt-group">
+              <label class="opt-label">Xbox BLE profile</label>
+              <div class="seg seg-fill" role="radiogroup" aria-label="Xbox BLE profile" id="opt-xbox">
+                <button type="button" class="on" data-value="series">Series X|S</button>
+                <button type="button" data-value="elite">Elite 2</button>
+                <button type="button" data-value="elite-legacy">Elite 2 Legacy</button>
+              </div>
+              <div class="xbox-notes">
+                <small class="muted">Broadest XInput compatibility.</small>
+                <small class="muted">Windows XInput + Steam paddles.</small>
+                <small class="muted">macOS/iOS paddles + Linux Steam.</small>
+              </div>
+            </div>
+
+            <div class="opt-group">
+              <div class="row-between">
+                <label class="opt-label" for="opt-ring-slider">Home Ring brightness default</label>
+                <span class="mono sm" id="opt-ring-label">100% PWM</span>
+              </div>
+              <div class="ring-controls">
+                <input id="opt-ring-slider" type="range" min="0" max="100" step="1" value="100">
+                <div class="presets" id="opt-ring-presets">
+                  <button type="button" class="btn ghost xs" data-ring="0">Off</button>
+                  <button type="button" class="btn ghost xs" data-ring="1">1%</button>
+                  <button type="button" class="btn ghost xs" data-ring="5">5%</button>
+                  <button type="button" class="btn ghost xs" data-ring="25">25%</button>
+                  <button type="button" class="btn ghost xs on" data-ring="100">100%</button>
+                  <button type="button" class="btn ghost xs" data-ring="stock">Stock GPIO</button>
+                </div>
+              </div>
+              <small class="muted">Default 100% PWM. Stock GPIO skips Home Ring hooks. Override live in Tuning.</small>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2><span class="step">3</span>Review &amp; Install</h2>
+            <span class="pill accent">Flashes device</span>
+          </div>
+
+          <div class="source-row">
+            <span class="muted sm">Stock v1.10 base image:</span>
+            <div class="seg sm" id="base-source">
+              <button type="button" class="on" data-base="backup">Saved Backup / Device</button>
+              <button type="button" data-base="file">Local .bin / .dat…</button>
+            </div>
+            <input type="file" id="base-file-input" accept=".bin,.dat" hidden>
+            <span class="muted sm" id="base-file-label"></span>
+          </div>
+
+          <ul class="review-list" id="review-summary"></ul>
+
+          <label class="check-row" for="opt-recover">
+            <input type="checkbox" id="opt-recover">
+            <span>Allow recovery from interrupted flash (needs verified stock backup)</span>
+          </label>
+
+          <div class="actions">
+            <button id="dry-run-btn" class="btn secondary job" type="button">Check First (Dry Run)</button>
+            <button id="install-btn" class="btn primary job" type="button">Install Firmware…</button>
+            <button id="download-patched-btn" class="btn ghost" type="button">Download Patched .bin</button>
+          </div>
+          <p class="muted sm safety-note">Sector <code>0x5000</code> is written last. Every modified sector is read back and verified.</p>
+        </section>
+      </div>
+
+      <section class="card step-card">
+        <div class="card-head">
+          <h2><span class="step">4</span>Restore Stock v1.10</h2>
+          <span class="pill">Replaces app</span>
+        </div>
+        <p class="muted">Restores <code>[0x5000, 0x28800)</code> and clears <code>.cave_ext</code> tail. Bond &amp; mode sectors (<code>0x2b000</code>/<code>0x2c000</code>) stay untouched.</p>
+        <div class="actions">
+          <button id="restore-dry-btn" class="btn secondary job" type="button">Check First</button>
+          <button id="restore-btn" class="btn danger job" type="button">Restore Stock v1.10…</button>
+        </div>
+      </section>
+    </div>
+
+    <div id="panel-tuning" role="tabpanel" aria-labelledby="tab-btn-tuning" hidden>
+      <section class="card hero">
+        <div class="hero-main">
+          <div>
+            <h1 id="tune-title">Live Tuning (USB D-Input)</h1>
+            <p class="muted" id="tune-note">Requires Enhanced firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller…</strong>.</p>
+          </div>
+          <div class="actions">
+            <button id="tune-connect-btn" class="btn primary" type="button">Connect Controller…</button>
+            <button id="tune-refresh-btn" class="btn secondary" type="button" disabled>Refresh</button>
+          </div>
+        </div>
+        <div class="chips" id="tune-chips" hidden></div>
+      </section>
+
+      <div class="fw-grid">
+        <section class="card">
+          <div class="card-head">
+            <h2>Home Ring Brightness</h2>
+            <span class="pill accent" id="tune-mode-pill">Preview only</span>
+          </div>
+          <div class="ring-preview-row">
+            <div class="ring-orb" id="ring-orb" aria-hidden="true"></div>
+            <div class="ring-tune-body">
+              <div class="row-between">
+                <label class="opt-label" for="tune-ring-slider">Brightness level</label>
+                <span class="mono sm" id="tune-ring-label">100% PWM</span>
+              </div>
+              <div class="ring-controls">
+                <input id="tune-ring-slider" type="range" min="0" max="100" step="1" value="100">
+                <div class="presets" id="tune-ring-presets">
+                  <button type="button" class="btn ghost xs" data-ring="0">Off</button>
+                  <button type="button" class="btn ghost xs" data-ring="1">1%</button>
+                  <button type="button" class="btn ghost xs" data-ring="5">5%</button>
+                  <button type="button" class="btn ghost xs" data-ring="25">25%</button>
+                  <button type="button" class="btn ghost xs" data-ring="50">50%</button>
+                  <button type="button" class="btn ghost xs on" data-ring="100">100%</button>
+                </div>
+              </div>
+              <small class="muted" id="tune-save-state">Dragging previews live in RAM. Save persists in <code>S2BD</code> across reboots.</small>
+            </div>
+          </div>
+          <div class="actions tune-actions">
+            <button id="tune-save-btn" class="btn primary" type="button" disabled>Save to Controller</button>
+            <button id="tune-reset-btn" class="btn secondary" type="button" disabled>Reset to Flash Default</button>
+            <button id="goto-firmware-btn" class="btn ghost" type="button">Flash-time Options</button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>Rumble Strength</h2>
+            <span class="pill accent" id="tune-rumble-pill">Preview only</span>
+          </div>
+          <div class="opt-stack">
+            <div class="opt-group">
+              <div class="row-between">
+                <label class="opt-label" for="tune-rumble-slider">Motor intensity</label>
+                <span class="mono sm" id="tune-rumble-label">100%</span>
+              </div>
+              <div class="ring-controls">
+                <input id="tune-rumble-slider" type="range" min="0" max="100" step="2" value="100">
+                <div class="presets" id="tune-rumble-presets">
+                  <button type="button" class="btn ghost xs" data-rumble="0">Off</button>
+                  <button type="button" class="btn ghost xs" data-rumble="26">25%</button>
+                  <button type="button" class="btn ghost xs" data-rumble="50">50%</button>
+                  <button type="button" class="btn ghost xs" data-rumble="76">75%</button>
+                  <button type="button" class="btn ghost xs on" data-rumble="100">100%</button>
+                </div>
+              </div>
+              <small class="muted" id="tune-rumble-state">Scales Switch 1/2, Xbox &amp; D-Input (2% steps). Saved in <code>S2BD</code>.</small>
+            </div>
+          </div>
+          <div class="actions tune-actions">
+            <button id="tune-rumble-test-btn" class="btn secondary" type="button" disabled>Test Pulse</button>
+            <button id="tune-rumble-save-btn" class="btn primary" type="button" disabled>Save to Controller</button>
+            <button id="tune-rumble-reset-btn" class="btn ghost" type="button" disabled>Reset to 100%</button>
+          </div>
+        </section>
+
+        <p class="muted sm span-2 planned-note">Planned: stick/trigger dead zones, Home hold power-off time, stock XInput/2.4G rumble scaling, U2BT WebHID tabs.</p>
+      </div>
+    </div>
+
+    <div id="panel-diagnostics" role="tabpanel" aria-labelledby="tab-btn-diagnostics" hidden>
+      <section class="card">
+        <div id="gamepad-area"></div>
+      </section>
+
+      <div class="fw-grid">
+        <section class="card">
+          <div class="card-head">
+            <h2>Stick Circularity Test</h2>
+            <button id="circ-reset-btn" class="btn ghost xs" type="button">Reset</button>
+          </div>
+          <p class="muted sm">Rotate both sticks along their rim to measure circularity error.</p>
+          <div class="circ-grid">
+            <div class="circ-box">
+              <canvas id="circ-left" width="180" height="180"></canvas>
+              <div class="circ-meta"><span>Left stick</span><strong class="mono" id="circ-left-err">—</strong></div>
+            </div>
+            <div class="circ-box">
+              <canvas id="circ-right" width="180" height="180"></canvas>
+              <div class="circ-meta"><span>Right stick</span><strong class="mono" id="circ-right-err">—</strong></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>Motion (Gyroscope &amp; Accelerometer)</h2>
+            <span class="pill" id="motion-source-pill">Disconnected</span>
+          </div>
+          <p class="muted sm">WebHID IMU: <strong>Stock / D-Input</strong> (<code>0x01</code>), <strong>Switch 1</strong> (<code>0x30</code>, auto-enabled), <strong>Switch 2</strong> (<code>0x05</code>/<code>0x09</code>). <em>Xbox modes transmit no IMU.</em></p>
+          <div class="actions">
+            <button id="motion-connect-btn" class="btn secondary sm" type="button">Connect Motion Sensor…</button>
+            <button id="motion-disconnect-btn" class="btn ghost sm" type="button" disabled>Disconnect</button>
+          </div>
+          <div class="motion-grid" id="motion-grid">
+            <div class="motion-col">
+              <h3>Accelerometer</h3>
+              <div class="m-row"><span>AX</span><div class="m-bar"><i id="m-ax-bar"></i></div><span class="mono sm" id="m-ax">0</span></div>
+              <div class="m-row"><span>AY</span><div class="m-bar"><i id="m-ay-bar"></i></div><span class="mono sm" id="m-ay">0</span></div>
+              <div class="m-row"><span>AZ</span><div class="m-bar"><i id="m-az-bar"></i></div><span class="mono sm" id="m-az">0</span></div>
+            </div>
+            <div class="motion-col">
+              <h3>Gyroscope</h3>
+              <div class="m-row"><span>GX</span><div class="m-bar"><i id="m-gx-bar"></i></div><span class="mono sm" id="m-gx">0</span></div>
+              <div class="m-row"><span>GY</span><div class="m-bar"><i id="m-gy-bar"></i></div><span class="mono sm" id="m-gy">0</span></div>
+              <div class="m-row"><span>GZ</span><div class="m-bar"><i id="m-gz-bar"></i></div><span class="mono sm" id="m-gz">0</span></div>
+            </div>
+          </div>
+          <div class="motion-raw">
+            <span class="muted sm" id="motion-meta">No sensor packets received yet.</span>
+            <code id="motion-hex">—</code>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>Firmware Details</h2>
+          <dl class="kv" id="details-kv">
+            <div><dt>Device</dt><dd>Not read yet</dd></div>
+          </dl>
+        </section>
+
+        <section class="card">
+          <h2>Problem Report</h2>
+          <p class="muted sm">Sanitized summary (PID, hashes, active mode, recent log). No MAC, pairing keys, or backup bytes.</p>
+          <button id="report-open-btn" class="btn secondary" type="button">Create Problem Report</button>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="dock">
+    <div class="dock-row">
+      <span class="dock-status" id="dock-status"><i id="dock-dot" hidden></i><span id="dock-text"></span></span>
+      <div class="progress" id="progress-wrap" hidden><div id="progress-bar"></div></div>
+      <span class="mono sm" id="progress-pct" hidden>0%</span>
+      <button id="log-toggle" class="btn ghost xs" type="button">Show Log ▴</button>
+    </div>
+    <div id="log-panel" class="log-panel" hidden>
+      <div class="log-panel-head">
+        <span class="muted sm">Activity log</span>
+        <button id="log-copy-btn" class="btn ghost xs" type="button" hidden>Copy Log</button>
+      </div>
+      <pre id="log-output">No activity yet. Connect the controller or run a check to see log messages.</pre>
+    </div>
+  </footer>
+
+  <dialog id="backups-dialog">
+    <h3>Your Backups</h3>
+    <p class="muted sm">Stored locally in this browser (IndexedDB). Download a copy to disk so clearing browser data never removes your only stock backup.</p>
+    <div id="backups-list" class="backups-list"></div>
+    <menu>
+      <label class="btn secondary sm">Import .bin / .dat…<input type="file" id="backup-import-input" accept=".bin,.dat" hidden></label>
+      <button id="backups-close-btn" class="btn primary sm" type="button">Close</button>
+    </menu>
+  </dialog>
+
+  <dialog id="confirm-dialog">
+    <h3 id="confirm-title">Confirm Firmware Write</h3>
+    <p id="confirm-body" class="muted"></p>
+    <div id="confirm-chips" class="chips"></div>
+    <p class="muted sm">Flashing custom firmware carries risk and voids warranty. Keep the USB cable connected until verification completes.</p>
+    <menu>
+      <button id="confirm-cancel-btn" class="btn ghost sm" type="button">Cancel</button>
+      <button id="confirm-ok-btn" class="btn primary sm" type="button">Write Firmware</button>
+    </menu>
+  </dialog>
+
+  <dialog id="report-dialog">
+    <h3>Problem Report</h3>
+    <p class="muted sm">Safe to share in GitHub Issues — contains no MAC address, pairing keys, or firmware backup.</p>
+    <pre id="report-text" class="report-pre"></pre>
+    <menu>
+      <button id="report-copy-btn" class="btn secondary sm" type="button">Copy</button>
+      <button id="report-close-btn" class="btn primary sm" type="button">Close</button>
+    </menu>
+  </dialog>
+
+  <dialog id="help-dialog" aria-labelledby="help-top">
+    <div class="hwrap">
+      <nav class="hside" aria-label="Help sections">
+        <h3 id="help-top" tabindex="-1">Help</h3>
+        <button type="button" class="on" data-help="start">Getting Started</button>
+        <button type="button" data-help="options">Firmware Options</button>
+        <button type="button" data-help="tuning">Live Tuning</button>
+        <button type="button" data-help="diagnostics">Diagnostics</button>
+        <button type="button" data-help="safety">Safety &amp; Recovery</button>
+        <button type="button" data-help="credits">CLI &amp; Credits</button>
+      </nav>
+      <div class="hbody" id="help-body">
+        <section data-hsec="start">
+          <h4>Getting Started</h4>
+          <p>This browser tool patches, tunes, and tests the <b>8BitDo Ultimate 2 Wireless</b> (stock firmware <code>v1.10</code>) over WebHID. It needs a Chromium browser (Chrome, Edge, Brave, Opera). Firefox and Safari do not support WebHID.</p>
+          <ol class="help-steps">
+            <li>Unplug USB and hold <b>Home</b> until the LEDs turn off.</li>
+            <li>Hold <b>LB + RB</b> and plug in USB. The controller enters bootloader mode (<code>2dc8:3208</code>).</li>
+            <li>Click <b>Connect Bootloader…</b> and confirm PID <code>0x6012</code> and bootloader check pass.</li>
+            <li>Save a copy with <b>Back Up Stock v1.10</b> (first time only — if you already have a backup, skip to Step 2 &amp; 3).</li>
+            <li>Choose your options, run <b>Check First (Dry Run)</b>, then click <b>Install Firmware…</b>.</li>
+            <li>Unplug USB and power-cycle the controller.</li>
+          </ol>
+          <p>Without WebHID, you can still download a patched image offline (using a local stock <code>.bin</code>/<code>.dat</code>), run <code>tools/flash.py</code>, or use the Gamepad API checks in <b>Diagnostics</b>.</p>
+        </section>
+
+        <section data-hsec="options" hidden>
+          <h4>Firmware Options</h4>
+          <ul>
+            <li><b>Switch 2 Pro</b> — native Pro Controller 2 over BLE and wired USB (<code>057e:2069</code>).</li>
+            <li><b>Switch 1 Pro</b> — Pro Controller over BLE HOGP and wired USB (<code>057e:2009</code>) for macOS, Linux, PC, and Switch 1. Exposes a unique MAC-based ASCII serial at SPI <code>0x6000</code> so macOS Game Controllers does not create duplicates on reconnect.</li>
+            <li><b>Xbox Series X|S</b> (<code>045e:0b13</code>) — broadest XInput compatibility.</li>
+            <li><b>Xbox Elite 2</b> (<code>045e:0b22</code>) — Windows XInput with Steam paddle support.</li>
+            <li><b>Xbox Elite 2 Legacy</b> (<code>045e:0b05</code>) — paddles on macOS/iOS and Linux Steam.</li>
+            <li><b>Home Ring default</b> — compiled PWM brightness (<code>100%</code> default, <code>1%</code> dim, <code>0%</code> off). Choose <b>Stock GPIO</b> to omit Home Ring hooks completely. Can be overridden live in <b>Tuning</b> unless Stock GPIO is used.</li>
+          </ul>
+          <p>The flasher automatically detects the installed variant, Xbox profile, Home Ring default, and whether a newer build is available when connected in bootloader mode.</p>
+        </section>
+
+        <section data-hsec="tuning" hidden>
+          <h4>Live Tuning</h4>
+          <p>Requires the updated Enhanced firmware. Hold <b>B</b> while plugging in USB for wired D-Input mode, open <b>Tuning</b>, and click <b>Connect Controller…</b>.</p>
+          <ul>
+            <li><b>Home Ring brightness</b> — dragging previews immediately in RAM with zero flash wear. <b>Save to Controller</b> persists it in <code>S2BD</code> across USB, 2.4 GHz, and Bluetooth reboots.</li>
+            <li><b>Rumble strength</b> — scales Switch 1/2, Xbox, and D-Input rumble in 2% steps (<code>0–100%</code>). <b>Test Pulse</b> runs a 1-second check. Save persists in <code>S2BD</code>.</li>
+            <li><b>Status chips</b> — shows active wired mode, BT slot mode, cable battery percentage, compiled Xbox profile, and whether RAM differs from saved flash.</li>
+          </ul>
+          <p><b>Planned:</b> stick/trigger dead zones, Home hold power-off time, stock XInput/2.4 GHz rumble scaling, and U2BT controller/dongle WebHID tabs.</p>
+        </section>
+
+        <section data-hsec="diagnostics" hidden>
+          <h4>Diagnostics</h4>
+          <ul>
+            <li><b>Controller Test</b> — live animated view of browser Gamepad API input plus rumble tests (~1 s). Supports multiple controllers with the <b>#1 / #2</b> switcher and auto-switch on input, saving checked controls per controller.</li>
+            <li><b>Paddles (PR, PL, L4, R4)</b> — read directly via WebHID in 8BitDo Stock / D-Input modes. Xbox Elite paddles depend on Steam, SDL, or OS drivers.</li>
+            <li><b>Stick Circularity Test</b> — rotate each stick along its outer rim to measure radial error against an ideal circle. Progress is tracked independently per controller.</li>
+            <li><b>Motion (IMU)</b> — reads raw gyro &amp; accelerometer via WebHID from Stock/D-Input (<code>0x01</code>), Switch 1 (<code>0x30</code>, auto-enabled), and Switch 2 (<code>0x05</code>/<code>0x09</code>). Xbox modes do not send IMU data.</li>
+            <li><b>Firmware Details &amp; Problem Report</b> — displays hashes, metadata state, and detected build. Problem Reports omit your MAC address, pairing keys, and backup bytes.</li>
+          </ul>
+        </section>
+
+        <section data-hsec="safety" hidden>
+          <h4>Safety &amp; Recovery</h4>
+          <ul>
+            <li>Header sector <code>0x5000</code> is always erased and written <b>last</b>.</li>
+            <li>Every modified sector and the full app + tail image are read back and verified against SHA-256 / byte comparison.</li>
+            <li><b>Back Up Stock v1.10</b> stores only the stock app image (<code>0x23800</code> B) — it contains no Bluetooth keys or MAC address.</li>
+            <li><b>Full 512 KiB Dump</b> includes private pairing/calibration sectors (<code>0x2b000</code>/<code>0x2c000</code>). Keep it private and never share it publicly.</li>
+            <li><b>Restore Stock v1.10</b> restores <code>[0x5000, 0x28800)</code> and clears <code>.cave_ext</code> tail while keeping bonds and mode slots untouched.</li>
+            <li><b>Recovery checkbox</b> — only enable if a previous flash was interrupted and you have a verified stock v1.10 backup.</li>
+          </ul>
+        </section>
+
+        <section data-hsec="credits" hidden>
+          <h4>CLI &amp; Credits</h4>
+          <p>All flashing operations mirror the Python tools in the repository:</p>
+          <ul>
+            <li><code>python3 tools/flash.py --variant switch1 --xbox elite-legacy --home-ring 100 --execute</code></li>
+            <li><code>python3 tools/u2bt_ctrl_flash.py</code> and <code>python3 tools/u2bt_flash.py</code> — U2BT controller and 2.4 GHz dongle CLI tools.</li>
+          </ul>
+          <p>Unofficial open-source project under the MIT License. Not affiliated with 8BitDo. No proprietary firmware is hosted or distributed by this site.</p>
+          <ul>
+            <li><a href="https://github.com/sibwase/8BitDo-Ultimate2-Enhanced" target="_blank" rel="noopener">sibwase/8BitDo-Ultimate2-Enhanced</a> — this fork, WebHID flasher, live tuning, and diagnostics.</li>
+            <li><a href="https://github.com/ClosetPie107/8bitdo-u2w-custom-firmware" target="_blank" rel="noopener">ClosetPie107/8bitdo-u2w-custom-firmware</a> — upstream U2W firmware patches and flasher.</li>
+            <li><a href="https://github.com/padok/8bit-modkit" target="_blank" rel="noopener">padok/8bit-modkit</a> — UI layout, Help modal structure, and animated controller SVG inspiration.</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+    <menu>
+      <button id="help-close-btn" class="btn primary sm" type="button">Close</button>
+    </menu>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

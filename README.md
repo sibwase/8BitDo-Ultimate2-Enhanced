@@ -102,6 +102,9 @@ Unofficial open-source Telink TLSR8258 firmware patches for the **8BitDo Ultimat
 
 ## Prerequisites
 
+> [!TIP]
+> **Browser flasher (no Python install needed):** once GitHub Pages is enabled in repository settings (**Settings → Pages → Source: GitHub Actions**), you can back up, configure (`switch1`/`switch2`, `--xbox`, `--home-ring`), dry-run, flash, restore, and test your controller directly in Chrome/Edge/Brave/Opera via WebHID using [`docs/`](docs/).
+
 1. **Update your Ultimate 2 Wireless to stock v1.10** using 8BitDo's official Ultimate Software / Firmware Updater before starting.
 2. **Python 3.10+** and **`hidapi`**:
    ```bash

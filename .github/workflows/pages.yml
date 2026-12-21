@@ -1,0 +1,144 @@
+name: Deploy WebHID Flasher to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/**"
+      - "dist/u2w-v1.10-*.patch.json"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Assemble static site (no proprietary binaries)
+        run: |
+          mkdir -p _site/dist
+          cp docs/index.html docs/style.css docs/app.js docs/u2w_boot.js docs/storage.js _site/
+          cp dist/u2w-v1.10-switch1.patch.json dist/u2w-v1.10-switch2.patch.json _site/dist/
+
+      - name: Smoke-test JS patcher against dist JSON
+        run: |
+          node --input-type=module - <<'JS'
+          import fs from "node:fs";
+          import {
+            APP_START,
+            CMD_IDENTIFY,
+            CMD_READ,
+            DeviceStatusError,
+            HOME_RING_DEFAULT_WORD,
+            HOME_RING_PWM_PERIOD,
+            IMAGE_SIZE,
+            METADATA_LEN,
+            U2T_CMD_GET_INFO,
+            U2T_CMD_SET_HOME_RING,
+            U2T_REPORT_IN,
+            buildBootPacket,
+            buildTunePacket,
+            crc16Modbus,
+            crc32,
+            decodeHomeRingCfg,
+            detectControllerMode,
+            detectInstalledConfig,
+            encodeHomeRingCfg,
+            expectedSectorBytes,
+            parseBootReply,
+            parseHomeRingOption,
+            parseMotionReport,
+            parseTuneReply,
+            validateUpdateMetadata,
+          } from "./_site/u2w_boot.js";
+
+          if (parseHomeRingOption("100").ticks !== 10000) throw new Error("100%");
+          if (parseHomeRingOption("1%").ticks !== 100) throw new Error("1%");
+          if (parseHomeRingOption("0").ticks !== 0) throw new Error("0%");
+          if (parseHomeRingOption("stock").mode !== "stock") throw new Error("stock");
+          if (HOME_RING_DEFAULT_WORD !== ((HOME_RING_PWM_PERIOD << 16) | 10000) >>> 0) throw new Error("default word");
+          const pkt = buildBootPacket(CMD_IDENTIFY, { length: 4 });
+          if (pkt.length !== 64 || pkt[0] !== 0x05) throw new Error("packet");
+          const reply = new Uint8Array(64);
+          reply[0] = 0x05; reply[3] = CMD_IDENTIFY & 0xff; reply[17] = 0x12; reply[18] = 0x60;
+          const out = parseBootReply(reply, CMD_IDENTIFY);
+          if (out[0] !== 0x12 || out[1] !== 0x60) throw new Error("reply");
+          const errReply = new Uint8Array(64);
+          errReply[0] = 0x05; errReply[1] = 0x01; errReply[3] = CMD_IDENTIFY & 0xff;
+          let gotStatusErr = false;
+          try { parseBootReply(errReply, CMD_IDENTIFY); } catch (e) { gotStatusErr = e instanceof DeviceStatusError; }
+          if (!gotStatusErr) throw new Error("expected DeviceStatusError");
+          const erasedMeta = new Uint8Array(METADATA_LEN).fill(0xff);
+          validateUpdateMetadata(erasedMeta);
+          const sec = expectedSectorBytes(new Uint8Array(IMAGE_SIZE).fill(0xaa), APP_START + 0x23000, new Uint8Array([0x55, 0x66]));
+          if (sec[0x7ff] !== 0xaa || sec[0x800] !== 0x55 || sec[0x801] !== 0x66 || sec[0x802] !== 0xff) throw new Error("sector tail");
+          const tpkt = buildTunePacket(U2T_CMD_SET_HOME_RING, encodeHomeRingCfg(25), 1);
+          if (tpkt.length !== 63 || tpkt[0] !== 0x55 || tpkt[3] !== U2T_CMD_SET_HOME_RING || tpkt[4] !== (0x80 | 25)) throw new Error("u2t pkt");
+          const treply = new Uint8Array(63);
+          treply[0] = 0x55; treply[1] = 0x32; treply[2] = 0x54; treply[3] = U2T_CMD_GET_INFO;
+          treply[5] = 1; treply[6] = 2; treply[7] = encodeHomeRingCfg(15); treply[11] = 7; treply[12] = encodeHomeRingCfg(15);
+          treply[13] = 84; treply[14] = 60; treply[15] = 60; treply[16] = 3;
+          const tparsed = parseTuneReply(U2T_REPORT_IN, treply, U2T_CMD_GET_INFO);
+          if (!tparsed || tparsed.variant !== 2 || tparsed.xboxProfile !== 3 || decodeHomeRingCfg(tparsed.activeHrCfg).pct !== 15 || tparsed.batteryPct !== 84 || tparsed.activeRumblePct !== 60) throw new Error("u2t reply");
+          if (decodeHomeRingCfg(0).mode !== "default") throw new Error("u2t default");
+          if (detectControllerMode("Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)") !== "Nintendo Switch") throw new Error("mode sw1");
+          if (detectControllerMode("Pro Controller 2 (Vendor: 057e Product: 2069)") !== "Nintendo Switch 2") throw new Error("mode sw2");
+          if (detectControllerMode("Xbox Wireless Controller (Vendor: 045e Product: 0b22)") !== "Xbox Elite Series 2") throw new Error("mode elite");
+          if (detectControllerMode("Xbox Wireless Controller (Vendor: 045e Product: 0b13)") !== "Xbox Series X|S") throw new Error("mode series");
+          if (!detectControllerMode("8BitDo Ultimate 2 (Vendor: 2dc8 Product: 6012)").startsWith("8BitDo Stock")) throw new Error("mode stock");
+          const stockRpt = new Uint8Array(33); stockRpt[7] = 0x24; stockRpt[9] = 0x03; stockRpt[14] = 0x34; stockRpt[15] = 0x12; stockRpt[20] = 0xf0; stockRpt[21] = 0xff;
+          const mStock = parseMotionReport(0x01, stockRpt);
+          if (!mStock || mStock.ax !== 0x1234 || mStock.gx !== -16 || !mStock.paddles.PR || !mStock.paddles.PL || !mStock.paddles.L4 || !mStock.paddles.R4) throw new Error("motion stock");
+          const sw1Rpt = new Uint8Array(48); sw1Rpt[12] = 0x05; sw1Rpt[18] = 0x0a;
+          const mSw1 = parseMotionReport(0x30, sw1Rpt);
+          if (!mSw1 || mSw1.ax !== 5 || mSw1.gx !== 10) throw new Error("motion sw1");
+          const distDocs = {};
+          for (const v of ["switch1", "switch2"]) {
+            const doc = JSON.parse(fs.readFileSync(`./_site/dist/u2w-v1.10-${v}.patch.json`, "utf8"));
+            if (doc.format !== "u2w-telink-patch-v1") throw new Error(v);
+            distDocs[v] = doc;
+          }
+          // Smoke-test detectInstalledConfig against synthesized flash layouts from dist JSON.
+          const sw2Doc = distDocs.switch2;
+          const fakeApp = new Uint8Array(IMAGE_SIZE + 0x800);
+          fakeApp.fill(0xff, IMAGE_SIZE);
+          for (const sec of [...sw2Doc.sections, ...sw2Doc.options.xbox.choices["elite-legacy"].sections]) {
+            const addr = Number(sec.flash_addr);
+            const hex = sec.data_hex;
+            for (let i = 0; i < hex.length; i += 2) {
+              fakeApp[addr - APP_START + (i >> 1)] = parseInt(hex.slice(i, i + 2), 16);
+            }
+          }
+          const det = detectInstalledConfig(fakeApp, distDocs, null);
+          if (det.kind !== "exact" || det.variant !== "switch2" || det.xbox !== "elite-legacy" || det.homeRingPct !== 100) {
+            throw new Error(`detectInstalledConfig failed: ${JSON.stringify(det)}`);
+          }
+          const r = buildBootPacket(CMD_READ, { addr: 0x5000, length: 46 });
+          if (r[13] !== 0x00 || r[14] !== 0x50) throw new Error("read addr");
+          if (crc16Modbus(new Uint8Array([0x01, 0x02])) === 0) throw new Error("crc16");
+          if (crc32(new Uint8Array([0x31, 0x32, 0x33])) === 0) throw new Error("crc32");
+          console.log("WebHID u2w_boot.js smoke checks passed.");
+          JS
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
