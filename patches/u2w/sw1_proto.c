@@ -46,6 +46,7 @@ extern void    stock_flash_enable_writes(void);
 extern void    stock_flash_protect(void);
 extern int     stock_l2cap_rx(uint16_t conn_h, uint8_t *raw);
 extern uint8_t stock_ll_tx_fifo_num(void);
+extern int     stock_is_non_ble(void);
 extern void    stock_set_rumble(uint8_t left, uint8_t right, uint8_t duration);
 /* Writes Report ID + len bytes to EP4 IN; returns 1 when queued, 0 if busy / not configured. */
 extern int     stock_usb_ep4_send(const uint8_t *buf, uint32_t len, uint8_t report_id);
@@ -663,6 +664,16 @@ void sw1_usb_begin(void) {
     for (unsigned i = 0; i < S2_STATE_BYTES; i++) {
         p[i] = 0u;
     }
+#ifndef HOST_TEST
+    if (stock_is_non_ble()) {
+        uint8_t *mac = (uint8_t *)0x008449e4u;
+        const uint8_t *hw = (const uint8_t *)0x00846d54u;
+        for (unsigned i = 0; i < 6u; i++) mac[i] = hw[i];
+        s2_bt_boot_t b;
+        s2_cfg_load_bt(&b);
+        s2_derive_slot_mac(mac, b.last_mode_slots & 3u, b.mac_gen);
+    }
+#endif
     s->input_mode = 0x30u;
     s->vib_enabled = 1u;
     s->last_bat_pct = 0xffu;

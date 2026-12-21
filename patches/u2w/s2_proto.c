@@ -1208,7 +1208,7 @@ static void s2_bond_save(void) {
     s2_bt_boot_t b;
     s2_rec_decode(cur, latest != 0u, &b);
 #ifdef S2_WIRED_IDENTITY
-    if (S2_USB_ON() && stock_is_non_ble()) b.slot = b.last_mode_slots & 3u;
+    if (S2_USB_ON() && (stock_is_non_ble() || S2_STOCK_BT != 0u)) b.slot = b.last_mode_slots & 3u;
 #endif
     if (latest && cur[26] >= 6u && s2_bond_same(cur, &b, s)) {
         s->have_ltk = S2_BOND_VALID;
@@ -1706,14 +1706,14 @@ int s2_send_input_report(void) {
  * Layout follows the console USB capture of a real Pro Controller 2 (FW 1.1.5).
  * ========================================================================= */
 
-void s2_usb_begin(void) {
+S2_EXT_CODE void s2_usb_begin(void) {
     s2_state_t *s = S2_STATE;
     s2_usb_state_t *u = S2_USB;
 #ifdef S2_WIRED_IDENTITY
-    if (stock_is_non_ble()) {
+    if (stock_is_non_ble() || S2_STOCK_BT != 0u) {
+        uint8_t *p = (uint8_t *)s;
+        for (unsigned i = 0; i < S2_STATE_BYTES; i++) p[i] = 0u;
         s2_load_identity(1u);
-        s->pairing_stage = 0u;
-        s->flags &= (uint8_t)~S2_FLAG_BOND_ATTEMPTED;
     }
 #endif
     u->stream = 0u;
@@ -1721,17 +1721,23 @@ void s2_usb_begin(void) {
     s->pending_rsp_valid = 0u;
     s->pending_q.valid = 0u;
     s->enabled_features = 0u;
+    s->feature_mask = 0u;
+    s->pairing_stage = 0u;
+    s->report_seq = 0u;
+    s->scratch.imu.valid = 0u;
+    s->flags &= (uint8_t)~(S2_FLAG_BOND_ATTEMPTED | S2_FLAG_PENDING_VIB | S2_FLAG_RUMBLE_ACTIVE);
 }
 
 /* Called from the USB poll hook while latched: retry replies, pace Report 0x09 to 4 ms. */
-void s2_usb_poll(void) {
+S2_EXT_CODE void s2_usb_poll(void) {
     s2_usb_state_t *u = S2_USB;
     if (!S2_USB_ON()) return;
     s2_state_t *s = S2_STATE;
     if (s->pending_rsp_valid != 0u) s2_flush_pending_response();
 #ifdef S2_WIRED_IDENTITY
     if ((s->have_ltk & S2_BOND_READY) && !u->rem_len &&
-        (*(const volatile uint8_t *)0x00800123u & 1u) == 0u && stock_is_non_ble()) {
+        (*(const volatile uint8_t *)0x00800123u & 1u) == 0u &&
+        (stock_is_non_ble() || S2_STOCK_BT != 0u)) {
         s2_commit_ready_bond();
     }
 #endif
@@ -1743,7 +1749,7 @@ void s2_usb_poll(void) {
 }
 
 /* EP0 vendor request c0 02 (16 B): firmware/type info + controller BD_ADDR (as in 15/01). */
-void s2_usb_info_c002(uint8_t out[16]) {
+S2_EXT_CODE void s2_usb_info_c002(uint8_t out[16]) {
     static const uint8_t kHead[10] = { 0x01, 0x01, 0x05, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x00, 0x00 };
     for (unsigned i = 0; i < 10u; i++) out[i] = kHead[i];
     s2_get_local_bdaddr(&out[10]);

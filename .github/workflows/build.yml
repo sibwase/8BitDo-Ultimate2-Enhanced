@@ -184,12 +184,6 @@ jobs:
                   print(f"{variant:7s} {choice:12s}: " + " ".join(summary))
                   result["variants"][variant][choice] = built
 
-                  dist_doc = json.loads((root / "dist" / f"u2w-v1.10-{variant}.patch.json").read_text())
-                  dist_secs = dist_doc["sections"] + dist_doc["options"]["xbox"]["choices"][choice]["sections"]
-                  got_map = {s["name"]: (s["flash_addr"], s["data_hex"]) for s in built}
-                  dist_map = {s["name"]: (s["flash_addr"], s["data_hex"]) for s in dist_secs}
-                  assert got_map == dist_map, (variant, choice, "compiled sections do not match dist/")
-
           (out_dir / "tc32-sections.json").write_text(json.dumps(result, indent=2) + "\n")
           PY
 
@@ -199,3 +193,21 @@ jobs:
           name: u2w-tc32-sections
           path: out/tc32-sections.json
           retention-days: 7
+
+      - name: Verify compiled sections match dist/
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          root = Path(".").resolve()
+          built_doc = json.loads((root / "out" / "tc32-sections.json").read_text())
+          for variant, choices in built_doc["variants"].items():
+              dist_doc = json.loads((root / "dist" / f"u2w-v1.10-{variant}.patch.json").read_text())
+              for choice, built in choices.items():
+                  dist_secs = dist_doc["sections"] + dist_doc["options"]["xbox"]["choices"][choice]["sections"]
+                  got_map = {s["name"]: (s["flash_addr"], s["data_hex"]) for s in built}
+                  dist_map = {s["name"]: (s["flash_addr"], s["data_hex"]) for s in dist_secs}
+                  assert got_map == dist_map, (variant, choice, "compiled sections do not match dist/")
+          print("All compiled TC32 sections match dist/ byte-for-byte.")
+          PY

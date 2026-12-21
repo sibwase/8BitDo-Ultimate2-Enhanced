@@ -576,6 +576,7 @@ static void s2_usb_check_vbus(void) {
     if (!(REG_USB_VBUS & 0x02u)) {
         USB_REGS[3] = 0u;
         w->state = 0u;
+        w->save = 0u;
         return;
     }
     if (w->state || USB_REGS[1] || USB_REGS[3]) return;
@@ -598,22 +599,26 @@ static void s2_usb_check_vbus(void) {
     s2_wired_set_mode(mode);
 }
 
-#ifdef SW1_MODE
 static void s2_usb_ep_bufs(void) {
+    if (USB_REGS[3] != USB_MODE_SWITCH) return;
+#ifdef SW1_MODE
     /* Stock USB init packs EP4 @0x50 and EP5 @0x70 (32 B each), so 64 B Switch IN reports
      * overrun into EP5. Give EP4 IN and EP5 OUT 64 B each at the bottom of USB RAM. */
-    if (USB_REGS[3] == USB_MODE_SWITCH) {
-        REG8(0x0080012cu) = 0x00u;
-        REG8(0x0080012du) = 0x40u;
-    }
-}
+    REG8(0x0080012cu) = 0x00u;
+    REG8(0x0080012du) = 0x40u;
+#else
+    /* Pro 2 uses four 64 B endpoints = all 256 B of USB RAM (stock packs them 32 B apart):
+     * EP4 IN (HID) 0x00, EP5 OUT (rumble) 0x40, EP6 OUT (bulk cmd) 0x80, EP3 IN (bulk rsp) 0xc0. */
+    REG8(0x0080012bu) = 0xc0u;
+    REG8(0x0080012cu) = 0x00u;
+    REG8(0x0080012du) = 0x40u;
+    REG8(0x0080012eu) = 0x80u;
 #endif
+}
 
 static void s2_usb_reinit(void) {
     stock_usb_init();
-#ifdef SW1_MODE
     s2_usb_ep_bufs();
-#endif
 }
 
 /* From the VBUS hook (every 100 ms): deferred record save (a sector erase stalls the CPU, so wait
@@ -692,12 +697,7 @@ void s2_usb_poll_hook(void) {
         sw1_usb_poll();
 #else
     } else if (USB_REGS[3] == USB_MODE_SWITCH) {
-        /* Pro 2 uses four 64 B endpoints = all 256 B of USB RAM (stock packs them 32 B apart):
-         * EP4 IN (HID) 0x00, EP5 OUT (rumble) 0x40, EP6 OUT (bulk cmd) 0x80, EP3 IN (bulk rsp) 0xc0. */
-        REG8(0x0080012bu) = 0xc0u;
-        REG8(0x0080012cu) = 0x00u;
-        REG8(0x0080012du) = 0x40u;
-        REG8(0x0080012eu) = 0x80u;
+        s2_usb_ep_bufs();
         s2_usb_bulk_pump();
         s2_usb_poll();
 #endif
@@ -791,6 +791,7 @@ extern void stock_usb_ctrl_send(void);
 #define S2_TRACE ((uint8_t *)0x00847ec0u)
 #endif
 
+__attribute__((section(".cave.ext.text")))
 void s2_usb_setup_hook(uint32_t data_stage) {
     if (USB_REGS[3] != USB_MODE_SWITCH || (USB_SETUP[0] & 0x60u) != 0x40u) {
         stock_usb_setup(data_stage);
@@ -823,6 +824,7 @@ void s2_usb_setup_hook(uint32_t data_stage) {
 extern void stock_usb_ep6_rx(uint8_t *buf);
 extern void stock_usb_ep6_vendor(uint8_t *buf);
 
+__attribute__((section(".cave.ext.text")))
 void s2_usb_ep6_hook(uint8_t *buf) {
     if (USB_REGS[3] != USB_MODE_SWITCH) {
         stock_usb_ep6_rx(buf);
@@ -845,6 +847,7 @@ void s2_usb_ep6_hook(uint8_t *buf) {
     s2_handle_command_bytes(0u, buf, len > 64u ? 64u : len);
 }
 
+__attribute__((section(".cave.ext.text")))
 void s2_usb_ep6_vendor_hook(uint8_t *buf) {
     if (USB_REGS[3] != USB_MODE_SWITCH) stock_usb_ep6_vendor(buf);
 }
