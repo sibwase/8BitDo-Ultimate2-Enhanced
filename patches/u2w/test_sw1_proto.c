@@ -552,11 +552,11 @@ int main(void) {
         out01[10] = 0x02u;
         sw1_usb_out(out01, 11u);
         assert(last_usb_buf[24] == 0x03u && last_usb_buf[25] == 0x01u);
-        /* Serial reads 0xff, 0x6012..0x6013 = 03 a0 */
+        /* Serial 0x6000..0x600f: big-endian ASCII hex BD_ADDR + NUL padding; 0x6012..0x6013 = 03 a0 */
         out01[10] = 0x10u;
         out01[11] = 0x00u; out01[12] = 0x60u; out01[15] = 20u;
         sw1_usb_out(out01, 16u);
-        for (unsigned i = 0; i < 16u; i++) assert(last_usb_buf[19 + i] == 0xffu);
+        assert(memcmp(&last_usb_buf[19], "E417D8BCB609\0\0\0\0", 16) == 0);
         assert(last_usb_buf[19 + 0x12] == 0x03u && last_usb_buf[19 + 0x13] == 0xa0u);
         /* Console USB pairing: subcmd 0x01 arg 0x04 -> ACK 0x81, data 03 */
         out01[10] = 0x01u; out01[11] = 0x04u;

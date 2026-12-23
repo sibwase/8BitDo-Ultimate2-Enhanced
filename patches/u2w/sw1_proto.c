@@ -214,8 +214,21 @@ static const uint8_t kSw1StickParams[18] = {
     0x41, 0x15, 0x54, 0xc7, 0x79, 0x9c, 0x33, 0x36, 0x63,
 };
 
+static uint8_t sw1_hex_char(uint8_t nibble) {
+    return (uint8_t)(nibble < 10u ? (0x30u + nibble) : (0x41u + (nibble - 10u)));
+}
+
 static uint8_t sw1_sim_spi_byte(uint32_t addr) {
-    /* Serial 0x6000..0x600f reads all 0xff, as on a real Pro and the 8BitDo dongle */
+    /* Serial 0x6000..0x600f: stable 12-char uppercase ASCII hex BD_ADDR (NUL-padded)
+     * so each controller & BT slot exposes a persistent serial (< 0x80) instead of 0xff. */
+    if (addr >= 0x6000u && addr < 0x6010u) {
+        unsigned i = (unsigned)(addr - 0x6000u);
+        if (i >= 12u) return 0x00u;
+        uint8_t mac[6];
+        sw1_get_local_bdaddr(mac);
+        uint8_t b = mac[5u - (i >> 1)];
+        return sw1_hex_char((i & 1u) ? (b & 0x0fu) : (uint8_t)(b >> 4));
+    }
     if (addr == 0x6012u) return 0x03u; /* Pro Controller */
     if (addr == 0x6013u) return 0xa0u; /* As in the real Pro / 8BitDo dongle SPI */
     if (addr == 0x601bu) return 0x01u; /* SPI colors valid */
