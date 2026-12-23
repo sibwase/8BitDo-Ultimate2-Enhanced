@@ -86,13 +86,6 @@ jobs:
           has_home_ring = (patches / "home_ring.s").is_file()
           commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 
-          wired_dinput_secs = {
-              ".hook_usb_init", ".hook_usb_poll", ".hook_usb_vbus", ".hook_usb_out", ".wired_dinput_desc",
-          }
-          wired_switch_secs = {
-              ".hook_usb_cfg_desc", ".hook_usb_dev_desc", ".hook_usb_str_mfr",
-              ".hook_usb_str_product", ".hook_usb_hid_desc", ".hook_usb_report_desc",
-          }
           wired_pro2_secs = {
               ".hook_usb_setup", ".hook_usb_setup_data", ".hook_usb_ep6_rx", ".hook_usb_ep6_vendor",
           }
