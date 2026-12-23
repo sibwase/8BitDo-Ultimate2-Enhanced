@@ -35,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import u2bt_patch as up  # noqa: E402
+from u2w_boot import crc16_modbus, drain_hid_input  # noqa: E402
 
 try:
     import hid
@@ -74,15 +75,6 @@ HEADER_LEN = 18
 WRITE_CHUNK = 46
 
 
-def crc16_modbus(data: bytes) -> int:
-    crc = 0xFFFF
-    for b in data:
-        crc ^= b
-        for _ in range(8):
-            crc = ((crc >> 1) ^ 0xA001) if (crc & 1) else (crc >> 1)
-    return crc
-
-
 def sum_u32_le(data: bytes) -> int:
     if len(data) % 4 != 0:
         raise ValueError(f"Payload length {len(data)} is not 4-byte aligned")
@@ -119,22 +111,6 @@ def build_packet(
     fields[13:17] = addr.to_bytes(4, "little")
     fields[17 : 17 + len(payload)] = payload
     return bytes(pkt)
-
-
-def drain_hid_input(dev, report_size: int = REPORT_SIZE, max_packets: int = 64) -> None:
-    """Drain queued HID input reports without blocking on cython-hidapi or ctypes hid."""
-    if hasattr(dev, "set_nonblocking"):
-        dev.set_nonblocking(1)
-        try:
-            for _ in range(max_packets):
-                if not dev.read(report_size):
-                    break
-        finally:
-            dev.set_nonblocking(0)
-    else:
-        for _ in range(max_packets):
-            if not dev.read(report_size, 1):
-                break
 
 
 def open_hid_path(path: bytes):
@@ -265,26 +241,28 @@ class BootDongle:
             self.flush()
             try:
                 self.send_raw(pkt)
-                raw = bytes(self.dev.read(REPORT_SIZE, wait_ms))
-                if not raw:
-                    last = TimeoutError(f"timeout waiting for cmd {cmd:#06x}")
-                    continue
-                if len(raw) < HEADER_LEN + min_reply_len:
-                    last = ValueError(
-                        f"short reply ({len(raw)} bytes, need >= {HEADER_LEN + min_reply_len})"
-                    )
-                    continue
-                if not raw.startswith(bytes((0x00, CLASS))):
-                    last = ValueError(f"unexpected reply prefix {raw[:4].hex(' ')}")
-                    continue
-                status = int.from_bytes(raw[2:4], "little")
-                echo = int.from_bytes(raw[4:6], "little")
-                if status != 0:
-                    raise DeviceStatusError(f"device error status {status:#06x} for cmd {cmd:#06x}")
-                if echo != cmd:
-                    last = ValueError(f"reply echoed {echo:#06x}, expected {cmd:#06x}")
-                    continue
-                return raw[HEADER_LEN:]
+                deadline = time.monotonic() + wait_ms / 1000.0
+                while time.monotonic() < deadline:
+                    raw = bytes(self.dev.read(REPORT_SIZE, 50))
+                    if not raw:
+                        continue
+                    if len(raw) < HEADER_LEN + min_reply_len:
+                        last = ValueError(
+                            f"short reply ({len(raw)} bytes, need >= {HEADER_LEN + min_reply_len})"
+                        )
+                        continue
+                    if not raw.startswith(bytes((0x00, CLASS))):
+                        last = ValueError(f"unexpected reply prefix {raw[:4].hex(' ')}")
+                        continue
+                    status = int.from_bytes(raw[2:4], "little")
+                    echo = int.from_bytes(raw[4:6], "little")
+                    if status != 0:
+                        raise DeviceStatusError(f"device error status {status:#06x} for cmd {cmd:#06x}")
+                    if echo != cmd:
+                        last = ValueError(f"reply echoed {echo:#06x}, expected {cmd:#06x}")
+                        continue
+                    return raw[HEADER_LEN:]
+                last = last or TimeoutError(f"timeout waiting for cmd {cmd:#06x}")
             except DeviceStatusError:
                 raise
             except Exception as exc:
@@ -496,6 +474,7 @@ def main() -> int:
             print("  (python hidapi not installed; install with `pip install hidapi` to flash)")
         return 0
 
+    pre_app_paths = {d["path"] for d in find_app_candidates()}
     dongle = acquire_boot_dongle(allow_reboot=not args.no_reboot, path=args.path)
     boot_path = dongle.info["path"]
     try:
@@ -575,7 +554,8 @@ def main() -> int:
         time.sleep(0.1)
         if not any(d["path"] == boot_path for d in find_boot_devices()):
             left_boot = True
-            if find_app_candidates():
+            new_apps = [d for d in find_app_candidates() if d["path"] not in pre_app_paths]
+            if new_apps:
                 print("Done! Receiver rebooted into application mode.")
                 return 0
     if left_boot:

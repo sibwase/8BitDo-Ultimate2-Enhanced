@@ -67,6 +67,7 @@ def main() -> int:
             },
         }
     }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(doc, indent=2) + "\n")
 
     stock = load_stock_image(args.base)

@@ -9,15 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import struct
 import sys
-import tempfile
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import u2bt_ctrl_repack as rp  # noqa: E402
+from u2w_boot import atomic_write_bytes  # noqa: E402
 
 PATCH_FORMAT = "u2bt-ctrl-yc3121-patch-v1"
 
@@ -89,25 +88,6 @@ PNP_PID_ONE_S = bytes.fromhex("02fd")
 
 def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
-
-
-def atomic_write_bytes(path: Path, data: bytes, *, mode: int = 0o644) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    tmp_path = Path(tmp_name)
-    try:
-        os.chmod(tmp_path, mode)
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, path)
-    except Exception:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-        raise
 
 
 def fetch_public_201(*, cache_path: Path | None = None) -> bytes:

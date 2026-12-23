@@ -43,6 +43,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import u2bt_ctrl_patch as cp  # noqa: E402
 import u2bt_ctrl_repack as rp  # noqa: E402
+from u2w_boot import crc16_modbus  # noqa: E402
 
 try:
     import hid
@@ -73,15 +74,6 @@ EXPECTED_VERSION = 201                  # stock v2.01
 DEFAULT_PATCH = ROOT / "dist" / "u2bt-controller-v2.01-elite.patch.json"
 DEFAULT_STOCK_CACHE = ROOT / "backups" / "u2bt-controller-stock-v2.01.dat"
 BACKUPS_DIR = ROOT / "backups"
-
-
-def crc16_modbus(data: bytes) -> int:
-    crc = 0xFFFF
-    for b in data:
-        crc ^= b
-        for _ in range(8):
-            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
-    return crc
 
 
 def packet(cmd: int, *, addr: int = 0, length: int = 0, total: int = 0,

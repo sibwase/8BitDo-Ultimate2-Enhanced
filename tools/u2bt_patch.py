@@ -9,16 +9,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import struct
 import sys
-import tempfile
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import u2bt_extract as ex
 import u2bt_repack as rp
+from u2w_boot import atomic_write_bytes
 
 APP_BASE = 0x1E000C0
 STOCK_APP_SHA256 = "217088cda39042866b468a2cec8d44d3e04e82aa073f0f0f142b40cd64face81"
@@ -83,25 +82,6 @@ def sha256(data: bytes) -> str:
 
 def app_off(addr: int) -> int:
     return addr - APP_BASE
-
-
-def atomic_write_bytes(path: Path, data: bytes, *, mode: int = 0o644) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    tmp_path = Path(tmp_name)
-    try:
-        os.chmod(tmp_path, mode)
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, path)
-    except Exception:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-        raise
 
 
 def validate_container_layout(raw: bytes) -> tuple[dict[str, bytes], dict]:

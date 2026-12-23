@@ -547,7 +547,7 @@ def parse_boot_reply(
     status = u16(reply, 2)
     got = u16(reply, 4)
     if status != 0:
-        raise ValueError(f"device status {status:#06x} for cmd {echo:#06x}")
+        raise DeviceStatusError(f"device status {status:#06x} for cmd {echo:#06x}")
     if got != echo:
         raise ValueError(f"reply echoed {got:#06x}, expected {echo:#06x}")
     if echo == CMD_READ:
@@ -558,6 +558,10 @@ def parse_boot_reply(
                 f"read reply for {got_addr:#010x}+{got_len}, expected {addr:#010x}+{length}"
             )
     return reply[HEADER:end]
+
+
+class DeviceStatusError(RuntimeError):
+    """Raised when the bootloader explicitly returns a non-zero status word."""
 
 
 class BootPad:
@@ -591,13 +595,15 @@ class BootPad:
         total_len: int | None = None,
         payload: bytes = b"",
         timeout_ms: int | None = None,
+        retries: int | None = None,
     ) -> bytes:
         pkt = build_boot_packet(
             cmd, addr=addr, length=length, total_len=total_len, payload=payload
         )
         wait_ms = self.timeout_ms if timeout_ms is None else timeout_ms
+        attempts = self.retries if retries is None else retries
         last: Exception | None = None
-        for attempt in range(self.retries):
+        for attempt in range(attempts):
             self.flush()
             written = self.dev.write(pkt)
             if written != len(pkt):
@@ -610,9 +616,11 @@ class BootPad:
                     continue
                 try:
                     return parse_boot_reply(reply, cmd, addr=addr, length=length)
+                except DeviceStatusError:
+                    raise
                 except ValueError as exc:
                     last = exc
-            if attempt + 1 < self.retries:
+            if attempt + 1 < attempts:
                 time.sleep(0.05)
         raise RuntimeError(f"cmd {cmd:#06x} at {addr:#010x} failed: {last or 'timeout'}")
 
@@ -647,6 +655,7 @@ class BootPad:
             length=0,
             total_len=SECTOR_SIZE,
             timeout_ms=10000,
+            retries=1,
         )
 
     def write_chunk(self, addr: int, data: bytes) -> None:
@@ -663,6 +672,7 @@ class BootPad:
             total_len=len(data),
             payload=data,
             timeout_ms=2000,
+            retries=1,
         )
 
 
