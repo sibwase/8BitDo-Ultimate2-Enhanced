@@ -218,6 +218,8 @@ code, pre, .mono { font-family: var(--mono); }
 .btn.ghost:hover:not(:disabled) { color: var(--text); background: var(--surface-2); }
 .btn.ghost.on { color: var(--accent); background: rgba(63,200,180,.14); border-color: rgba(63,200,180,.35); }
 .btn.danger { background: rgba(232,105,91,.12); border-color: rgba(232,105,91,.5); color: #f0897e; }
+.btn.warn { background: rgba(227, 178, 90, 0.14); border-color: rgba(227, 178, 90, 0.45); color: var(--warn); font-weight: 600; }
+.btn.warn:hover:not(:disabled) { background: rgba(227, 178, 90, 0.22); border-color: rgba(227, 178, 90, 0.65); }
 .btn.sm { padding: 6px 10px; font-size: 12px; }
 .btn.xs { padding: 3px 8px; font-size: 12px; }
 

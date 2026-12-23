@@ -517,9 +517,14 @@ function updateReviewSummary() {
   const empty = $("changes-empty");
   const ul = $("review-summary");
 
+  const installBtn = $("install-btn");
+  const setInstallMode = (anyway) => {
+    installBtn.textContent = anyway ? "Install Anyway" : "Install Firmware…";
+    installBtn.className = anyway ? "btn warn job" : "btn primary job";
+  };
+
   if (!info) {
-    state.noChanges = false;
-    $("install-btn").textContent = "Install Firmware…";
+    setInstallMode(false);
     heading.textContent = "Changes";
     empty.hidden = false;
     empty.textContent = "Connect in Bootloader mode to preview changes.";
@@ -553,16 +558,13 @@ function updateReviewSummary() {
       items.push({ text: "Build: update to latest release" });
     }
     if (items.length === 0) {
-      state.noChanges = true;
-      $("install-btn").textContent = "Install Anyway…";
+      setInstallMode(true);
       items.push({ text: "No changes — matches installed build.", cls: "no-changes" });
     } else {
-      state.noChanges = false;
-      $("install-btn").textContent = "Install Firmware…";
+      setInstallMode(false);
     }
   } else {
-    state.noChanges = false;
-    $("install-btn").textContent = "Install Firmware…";
+    setInstallMode(false);
     items.push({ text: `Switch: ${state.variant === "switch2" ? "Switch 2 Pro (057e:2069)" : "Switch 1 Pro (057e:2009)"}` });
     items.push({ text: `Xbox: ${xboxLabels[state.xbox] || nextXboxLabel}` });
     items.push({ text: `Home Ring: ${nextHrLabel}` });
