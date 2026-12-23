@@ -518,6 +518,8 @@ function updateReviewSummary() {
   const ul = $("review-summary");
 
   if (!info) {
+    state.noChanges = false;
+    $("install-btn").textContent = "Install Firmware…";
     heading.textContent = "Changes";
     empty.hidden = false;
     empty.textContent = "Connect in Bootloader mode to preview changes.";
@@ -551,9 +553,16 @@ function updateReviewSummary() {
       items.push({ text: "Build: update to latest release" });
     }
     if (items.length === 0) {
+      state.noChanges = true;
+      $("install-btn").textContent = "Install Anyway…";
       items.push({ text: "No changes — matches installed build.", cls: "no-changes" });
+    } else {
+      state.noChanges = false;
+      $("install-btn").textContent = "Install Firmware…";
     }
   } else {
+    state.noChanges = false;
+    $("install-btn").textContent = "Install Firmware…";
     items.push({ text: `Switch: ${state.variant === "switch2" ? "Switch 2 Pro (057e:2069)" : "Switch 1 Pro (057e:2009)"}` });
     items.push({ text: `Xbox: ${xboxLabels[state.xbox] || nextXboxLabel}` });
     items.push({ text: `Home Ring: ${nextHrLabel}` });
@@ -786,9 +795,18 @@ async function runPlan(isRestore, execute) {
   if (tail.length > 0) log(`target tail SHA-256: ${await sha256Hex(tail)} (${tail.length} B)`);
   log(`planned sectors (${planned.length}): ${planned.map((a) => `0x${a.toString(16)}`).join(", ") || "none"}`);
 
+  let forceReflash = false;
   if (planned.length === 0) {
-    setStatus("Already matches target image — nothing to write", "ok", null);
-    return;
+    if (!isRestore && execute) {
+      forceReflash = true;
+      for (const addr of order) {
+        if (addr < APP_START + flashLen) planned.push(addr);
+      }
+      log(`Force reinstall requested: rewriting ${planned.length} sector(s) (0x5000 last)`);
+    } else {
+      setStatus("Already matches target image — nothing to write", "ok", null);
+      return;
+    }
   }
   if (!execute) {
     setStatus(`Check passed: ${planned.length} sector(s) would update`, "ok", null);
@@ -796,12 +814,16 @@ async function runPlan(isRestore, execute) {
   }
 
   const ok = await confirmModal(
-    isRestore ? "Restore stock U2W v1.10?" : "Install custom firmware?",
+    isRestore
+      ? "Restore stock U2W v1.10?"
+      : forceReflash
+        ? "Reinstall custom firmware anyway?"
+        : "Install custom firmware?",
     `This will erase, program, and verify ${planned.length} flash sector(s). Header sector 0x5000 is written last.`,
     isRestore
       ? ["Stock v1.10", `${planned.length} sector(s)`]
       : [variant, `xbox=${xbox}`, `home-ring=${parseHomeRingOption(homeRing).label}`, `${planned.length} sector(s)`],
-    isRestore ? "Restore Stock" : "Write Firmware"
+    isRestore ? "Restore Stock" : forceReflash ? "Install Anyway" : "Write Firmware"
   );
   if (!ok) {
     setStatus("Cancelled", "ok", null);
