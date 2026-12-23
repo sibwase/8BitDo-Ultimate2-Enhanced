@@ -1852,6 +1852,28 @@ function setupOptions() {
   };
 }
 
+async function connectBootDevice(dev, logLabel = "Connected WebHID bootloader 2dc8:3208") {
+  if (state.pad) await state.pad.close();
+  state.pad = new BootPadWebHID(dev);
+  await state.pad.open();
+  $("read-btn").disabled = false;
+  log(logLabel);
+  await readDeviceState();
+}
+
+async function tryAutoConnectBootloader() {
+  if (!("hid" in navigator) || state.pad || state.busy) return;
+  try {
+    const devs = await navigator.hid.getDevices();
+    const boots = devs.filter((d) => d.vendorId === VID && d.productId === BOOT_PID);
+    if (boots.length === 1) {
+      await runJob(() => connectBootDevice(boots[0], "Reconnected WebHID bootloader 2dc8:3208"));
+    }
+  } catch (err) {
+    log(`Bootloader auto-reconnect skipped: ${err.message}`);
+  }
+}
+
 function setupDialogsAndButtons() {
   $("log-toggle").onclick = () => {
     const panel = $("log-panel");
@@ -1945,12 +1967,7 @@ function setupDialogsAndButtons() {
   $("connect-btn").onclick = () => runJob(async () => {
     const devs = await navigator.hid.requestDevice({ filters: [{ vendorId: VID, productId: BOOT_PID }] });
     if (!devs || devs.length === 0) return;
-    if (state.pad) await state.pad.close();
-    state.pad = new BootPadWebHID(devs[0]);
-    await state.pad.open();
-    $("read-btn").disabled = false;
-    log("Connected WebHID bootloader 2dc8:3208");
-    await readDeviceState();
+    await connectBootDevice(devs[0]);
   });
   $("read-btn").onclick = () => runJob(() => readDeviceState());
   $("backup-btn").onclick = () => runJob(async () => {
@@ -2107,6 +2124,11 @@ function setupDialogsAndButtons() {
 
 function setupDisconnectListener() {
   if (!("hid" in navigator)) return;
+  navigator.hid.addEventListener("connect", async (ev) => {
+    if (!state.pad && !state.busy && ev.device.vendorId === VID && ev.device.productId === BOOT_PID) {
+      await runJob(() => connectBootDevice(ev.device, "Reconnected WebHID bootloader 2dc8:3208"));
+    }
+  });
   navigator.hid.addEventListener("disconnect", async (ev) => {
     if (state.pad && ev.device === state.pad.device) {
       await state.pad.close();
@@ -2168,6 +2190,7 @@ async function init() {
   resetCircularity();
   await refreshBackupsUi().catch((e) => log(`IndexedDB unavailable: ${e.message}`));
   updateReviewSummary();
+  await tryAutoConnectBootloader();
 }
 
 init();
