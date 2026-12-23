@@ -8,6 +8,27 @@
 #include <stdint.h>
 #include "s2_state.h"
 
+#ifndef HOST_TEST
+extern void stock_fill_bytes(void *dst, unsigned value, unsigned len);
+extern int  stock_l2cap_rx(uint16_t conn_h, uint8_t *raw);
+#endif
+
+int s2_l2cap_rx_tap(uint16_t conn_h, uint8_t *raw) {
+#ifdef HOST_TEST
+    (void)conn_h;
+    (void)raw;
+    return 0;
+#else
+    int r = stock_l2cap_rx(conn_h, raw);
+    /* Keep ATT_EXCHANGE_MTU_RSP at 512 for Switch 2, but clamp effective_MTU to 158
+     * so Telink's ATT TX buffer never overflows during GATT discovery responses. */
+    if (*(volatile uint16_t *)0x00844d8eu > 158u) {
+        *(volatile uint16_t *)0x00844d8eu = 158u;
+    }
+    return r;
+#endif
+}
+
 /*
  * Resolve an LL_PHY_UPDATE_IND for this single-PHY radio path.
  * Returns the new symmetric PHY (1 = 1M, 2 = 2M) when both directions
@@ -253,6 +274,19 @@ static uint8_t s2_scan_cols(const uint8_t *cols, uint8_t count, uint8_t row_mask
 /* Hooked at 0xd570 (replaces no-op `tjl 0xfce0(mac, 6)` before LL MAC init).
  * Resolves universal D-pad slot + BLE mode, persists selection, clears/bumps
  * pairing identity on mode change or Pair, and derives mac[6]. */
+#ifndef S2_BOND_DIAGNOSTICS
+static __attribute__((noinline)) uint16_t s2_encode_hr_ram(uint8_t hr_cfg) {
+    return (hr_cfg & 0x80u)
+        ? (uint16_t)(0x8000u | ((uint16_t)(hr_cfg & 0x7fu) * 100u))
+        : 0u;
+}
+
+static void s2_apply_persisted_tuning(const s2_bt_boot_t *b) {
+    S2_WM->hr_ram = s2_encode_hr_ram(b->home_ring);
+    u2w_rumble_set_pct(b->rumble_pct);
+}
+#endif
+
 void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
     (void)len;
     static const uint8_t kDpadCols[4] = { 1u, 3u, 2u, 4u }; /* Up, Down, Left, Right */
@@ -296,10 +330,7 @@ void s2_bt_mac_init_hook(uint8_t mac[6], uint8_t len) {
     }
 #endif
 #ifndef S2_BOND_DIAGNOSTICS
-    S2_WM->hr_ram = boot.home_ring & 0x80u
-                  ? (uint16_t)(0x8000u | ((uint16_t)(boot.home_ring & 0x7fu) * 100u))
-                  : 0u;
-    u2w_rumble_set_pct(boot.rumble_pct);
+    s2_apply_persisted_tuning(&boot);
 #endif
     S2_STOCK_BT = boot.mode == S2_SLOT_MODE_ELITE ? (uint8_t)(S2_BT_ELITE_LATCH + boot.slot)
                 : (boot.mode == S2_SLOT_MODE_STOCK ? (uint8_t)(1u + boot.slot) : 0u);
@@ -310,10 +341,14 @@ void ble_init_hook(void) {
     stock_ll_init_slave();
     if (S2_STOCK_BT) return;
 
+#ifdef HOST_TEST
     uint8_t *p = (uint8_t *)S2_STATE;
     for (unsigned i = 0; i < S2_STATE_BYTES; i++) {
         p[i] = 0u;
     }
+#else
+    stock_fill_bytes(S2_STATE, 0u, S2_STATE_BYTES);
+#endif
 #ifdef SW1_MODE
     S2_STATE->input_mode = 0x3fu;
     S2_STATE->vib_enabled = 1u;
@@ -548,10 +583,7 @@ void s2_24g_init_hook(void) {
     s2_cfg_load_bt(&b);
     uint8_t cfg = b.cfg;
 #ifndef S2_BOND_DIAGNOSTICS
-    S2_WM->hr_ram = b.home_ring & 0x80u
-                  ? (uint16_t)(0x8000u | ((uint16_t)(b.home_ring & 0x7fu) * 100u))
-                  : 0u;
-    u2w_rumble_set_pct(b.rumble_pct);
+    s2_apply_persisted_tuning(&b);
 #endif
     uint8_t mode = sel < 3u ? (uint8_t)(sel ^ (sel < 2u))
                             : (uint8_t)((cfg & S2_CFG_24G_MASK) >> S2_CFG_24G_SHIFT);
@@ -682,10 +714,7 @@ void s2_usb_init_hook(void) {
     REG8(0x00847f55u) = 0u;
     s2_bt_boot_t b;
     s2_cfg_load_bt(&b);
-    S2_WM->hr_ram = b.home_ring & 0x80u
-                  ? (uint16_t)(0x8000u | ((uint16_t)(b.home_ring & 0x7fu) * 100u))
-                  : 0u;
-    u2w_rumble_set_pct(b.rumble_pct);
+    s2_apply_persisted_tuning(&b);
     s2_usb_check_vbus();
     s2_usb_reinit();
 }
@@ -764,9 +793,23 @@ int s2_dinput_notify_hook(uint32_t conn, uint32_t handle, const uint8_t *value, 
 }
 
 S2_TUNE_CODE
+static uint8_t u2t_hr_hook_present(void) {
+#ifdef HOST_TEST
+    return 1u;
+#else
+    /* Stock v1.10 halfword at 0x0f71c (.hook_home_ring_init) is 0xa210. */
+    return (*(const volatile uint16_t *)0x0000f71cu != 0xa210u) ? 1u : 0u;
+#endif
+}
+
+S2_TUNE_CODE
 static int u2t_try_send_reply(void) {
     if (USB_REGS[3] != USB_MODE_DINPUT) {
         U2T_PEND_CMD = 0u;
+        return 0;
+    }
+    /* Wait until EP4 IN is idle so we don't hammer SPI flash while polling. */
+    if (REG8(0x00800124u) & 1u) {
         return 0;
     }
     uint8_t cmd = U2T_PEND_CMD & 0x7fu;
@@ -791,7 +834,7 @@ static int u2t_try_send_reply(void) {
     reply[8] = USB_REGS[3];       /* current wired mode */
     reply[9] = b.mode;            /* active BT slot mode */
     reply[10] = b.slot;           /* active BT slot */
-    reply[11] = 0x07u;            /* feature bits: bit0=Home Ring, bit1=Rumble, bit2=Battery */
+    reply[11] = u2t_hr_hook_present() ? 0x07u : 0x06u; /* bit0=Home Ring, bit1=Rumble, bit2=Battery */
     reply[12] = b.home_ring;      /* saved flash home_ring_cfg */
     reply[13] = stock_get_battery_pct(); /* live battery % over cable */
     reply[14] = u2w_rumble_get_pct();    /* active RAM rumble strength % */
@@ -822,12 +865,12 @@ static void s2_tune_handle(const uint8_t *buf, uint32_t len) {
     } else if (cmd == 0x02u || cmd == 0x03u) {
         uint8_t hr_cfg = cmd == 0x03u ? 0u : (len >= 6u ? buf[5] : 0xffu);
         uint8_t flags = len >= 7u ? buf[6] : 0u;
-        if (hr_cfg != 0u && ((hr_cfg & 0x80u) == 0u || (hr_cfg & 0x7fu) > 100u)) {
+        if (!u2t_hr_hook_present()) {
+            status = 0xffu; /* unsupported on --home-ring stock */
+        } else if (hr_cfg != 0u && ((hr_cfg & 0x80u) == 0u || (hr_cfg & 0x7fu) > 100u)) {
             status = 1u; /* bad arg */
         } else {
-            S2_WM->hr_ram = (hr_cfg & 0x80u)
-                          ? (uint16_t)(0x8000u | ((uint16_t)(hr_cfg & 0x7fu) * 100u))
-                          : 0u;
+            S2_WM->hr_ram = s2_encode_hr_ram(hr_cfg);
             home_ring_set(1);
             if ((flags & 1u) && !s2_cfg_save_home_ring(hr_cfg)) {
                 status = 2u; /* flash save failed */
@@ -839,6 +882,8 @@ static void s2_tune_handle(const uint8_t *buf, uint32_t len) {
         if (pct > 100u) {
             status = 1u;
         } else {
+            /* Match s2_cfg_save_rumble() 2% step quantization so RAM and flash never diverge. */
+            pct = pct >= 100u ? 100u : (uint8_t)((pct + 1u) & ~1u);
             u2w_rumble_set_pct(pct);
             if ((flags & 1u) && !s2_cfg_save_rumble(pct)) {
                 status = 2u;

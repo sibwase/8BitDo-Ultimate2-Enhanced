@@ -44,7 +44,6 @@ extern void    stock_get_imu(int16_t *ax, int16_t *ay, int16_t *az,
 extern void    stock_flash_erase_sector(uint32_t addr);
 extern void    stock_flash_enable_writes(void);
 extern void    stock_flash_protect(void);
-extern int     stock_l2cap_rx(uint16_t conn_h, uint8_t *raw);
 extern uint8_t stock_ll_tx_fifo_num(void);
 extern int     stock_is_non_ble(void);
 extern void    stock_set_rumble(uint8_t left, uint8_t right, uint8_t duration);
@@ -614,20 +613,6 @@ int sw1_send_input_report(void) {
  * BLE lifecycle hooks & L2CAP MTU clamp
  * ========================================================================= */
 
-int s2_l2cap_rx_tap(uint16_t conn_h, uint8_t *raw) {
-#ifdef HOST_TEST
-    (void)conn_h;
-    (void)raw;
-    return 0;
-#else
-    int r = stock_l2cap_rx(conn_h, raw);
-    if (*(volatile uint16_t *)0x00844d8eu > 158u) {
-        *(volatile uint16_t *)0x00844d8eu = 158u;
-    }
-    return r;
-#endif
-}
-
 static void sw1_reset_session_state(s2_state_t *s) {
 #ifndef HOST_TEST
     s2_phy_reset_1m();
@@ -673,18 +658,25 @@ void sw1_on_ble_disconnect(void) {
 /* Called when the Hold-Y latch selects wired Switch mode, before enumeration. */
 void sw1_usb_begin(void) {
     s2_state_t *s = S2_STATE;
+#ifdef HOST_TEST
     uint8_t *p = (uint8_t *)s;
     for (unsigned i = 0; i < S2_STATE_BYTES; i++) {
         p[i] = 0u;
     }
-#ifndef HOST_TEST
+#else
+    extern void stock_fill_bytes(void *dst, unsigned value, unsigned len);
+    extern void stock_copy_bytes(void *dst, const void *src, unsigned len);
+    stock_fill_bytes(s, 0u, S2_STATE_BYTES);
     if (stock_is_non_ble()) {
-        uint8_t *mac = (uint8_t *)0x008449e4u;
-        const uint8_t *hw = (const uint8_t *)0x00846d54u;
-        for (unsigned i = 0; i < 6u; i++) mac[i] = hw[i];
+        uint8_t rec[S2_BOND_RECORD_SIZE];
+        int found = s2_bond_latest(rec) != 0u;
         s2_bt_boot_t b;
-        s2_cfg_load_bt(&b);
-        s2_derive_slot_mac(mac, b.last_mode_slots & 3u, b.mac_gen);
+        s2_rec_decode(rec, found, &b);
+        uint8_t slot = b.last_mode_slots & 3u;
+        uint8_t *mac = (uint8_t *)0x008449e4u;
+        stock_copy_bytes(mac, (const void *)0x00846d54u, 6u);
+        s2_derive_slot_mac(mac, slot, found ? s2_rec_mac_gen(rec, slot) : 0u);
+        mac[1] ^= 0x08u; /* match Switch 1 BLE slot address bit */
     }
 #endif
     s->input_mode = 0x30u;

@@ -70,32 +70,27 @@ home_ring_maybe_off:
     tcmp    r3, r1
     tjne    home_ring_stock_off
     tmovs   r0, #0
+home_ring_do_set:
     tjl     home_ring_set
     tloadr  r0, home_ring_ret_f5c0
-    tmov    lr, r0
-    tjex    lr
+    tjex    r0
 home_ring_stock_off:
     tshftl  r3, r3, #16
     tshftr  r1, r3, #16
     tloadr  r0, home_ring_ret_f5ce
-    tmov    lr, r0
-    tjex    lr
+    tjex    r0
 
 home_ring_maybe_on:
     tloadr  r1, home_ring_pin
     tcmp    r3, r1
     tjne    home_ring_stock_on
     tmovs   r0, #1
-    tjl     home_ring_set
-    tloadr  r0, home_ring_ret_f5c0
-    tmov    lr, r0
-    tjex    lr
+    tj      home_ring_do_set
 home_ring_stock_on:
     tshftl  r3, r3, #16
     tshftr  r2, r3, #16
     tloadr  r0, home_ring_ret_f5ee
-    tmov    lr, r0
-    tjex    lr
+    tjex    r0
 
 /*
  * Called at stock 0xf71c after r3/r1 were prepared by 0xf71a.
@@ -106,8 +101,6 @@ home_ring_setup:
     tpush   {lr}
     tmovs   r2, #16
     tor     r2, r1
-    tshftl  r2, r2, #24
-    tshftr  r2, r2, #24
     tstorerb r2, [r3, #0]
     tloadr  r0, home_ring_duty_zero
     tloadr  r3, home_ring_pwm5

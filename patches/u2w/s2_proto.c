@@ -67,7 +67,6 @@ extern void stock_flash_erase_sector(uint32_t addr);
 extern void stock_flash_enable_writes(void);
 extern void stock_flash_protect(void);
 extern uint8_t stock_ll_tx_fifo_num(void);
-extern int  stock_l2cap_rx(uint16_t conn_h, uint8_t *raw);
 extern void stock_set_rumble(uint8_t left, uint8_t right, uint8_t duration);
 #define CALL_GATT_NOTIFY(c, h, p, l)  stock_gatt_notify((c), (h), (p), (l))
 #define CALL_LTK_REPLY(c, k)          stock_ll_ltk_reply((c), (k))
@@ -214,10 +213,6 @@ static const uint8_t kFlash_013080[49] S2_TAIL_DATA = {
 static const uint8_t kFlash_0130C0_tail[9] S2_TAIL_DATA = {
     0x2c, 0x08, 0x84, 0xd1, 0x65, 0x63, 0x2a, 0x26, 0x62,
 };
-static const uint8_t kFlash_013100_tail[12] = {
-    0xa6, 0xf2, 0x62, 0xbd, 0xa8, 0x00, 0x08, 0x3d, 0x2f, 0xed, 0x20, 0x41,
-};
-
 #ifdef HOST_TEST
 #define S2_EXT_CODE
 #define S2_EXT_DATA
@@ -225,6 +220,10 @@ static const uint8_t kFlash_013100_tail[12] = {
 #define S2_EXT_CODE __attribute__((noinline, section(".cave.ext.text")))
 #define S2_EXT_DATA __attribute__((section(".cave.ext.rodata")))
 #endif
+
+static const uint8_t kFlash_013100_tail[12] = {
+    0xa6, 0xf2, 0x62, 0xbd, 0xa8, 0x00, 0x08, 0x3d, 0x2f, 0xed, 0x20, 0x41,
+};
 
 S2_EXT_CODE static uint8_t sim_flash_byte(uint32_t a) {
     unsigned off = a - 0x013000u;
@@ -762,22 +761,6 @@ int s2_ltk_req_cb(uint16_t conn_handle, uint8_t *rand, uint16_t ediv) {
         CALL_LTK_NEG_REPLY(conn_handle);
     }
     return 1;
-}
-
-int s2_l2cap_rx_tap(uint16_t conn_h, uint8_t *raw) {
-#ifdef HOST_TEST
-    (void)conn_h;
-    (void)raw;
-    return 0;
-#else
-    int r = stock_l2cap_rx(conn_h, raw);
-    /* Keep ATT_EXCHANGE_MTU_RSP at 512 for Switch 2, but clamp effective_MTU to 158
-     * so Telink's ATT TX buffer never overflows during GATT discovery responses. */
-    if (*(volatile uint16_t *)0x00844d8eu > 158u) {
-        *(volatile uint16_t *)0x00844d8eu = 158u;
-    }
-    return r;
-#endif
 }
 
 void s2_on_ble_connect(void) {
@@ -1366,8 +1349,7 @@ S2_EXT_CODE void s2_usb_begin(void) {
     s2_usb_state_t *u = S2_USB;
 #ifdef S2_WIRED_IDENTITY
     if (stock_is_non_ble() || S2_STOCK_BT != 0u) {
-        uint8_t *p = (uint8_t *)s;
-        for (unsigned i = 0; i < S2_STATE_BYTES; i++) p[i] = 0u;
+        record_zero(s, S2_STATE_BYTES);
         s2_load_identity(1u);
     }
 #endif
@@ -1391,8 +1373,7 @@ S2_EXT_CODE void s2_usb_poll(void) {
     if (s->pending_rsp_valid != 0u) s2_flush_pending_response();
 #ifdef S2_WIRED_IDENTITY
     if ((s->have_ltk & S2_BOND_READY) && !u->rem_len &&
-        (*(const volatile uint8_t *)0x00800123u & 1u) == 0u &&
-        (stock_is_non_ble() || S2_STOCK_BT != 0u)) {
+        (*(const volatile uint8_t *)0x00800123u & 1u) == 0u) {
         s2_commit_ready_bond();
     }
 #endif
