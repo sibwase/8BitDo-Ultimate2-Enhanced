@@ -1866,8 +1866,10 @@ async function tryAutoConnectBootloader() {
   try {
     const devs = await navigator.hid.getDevices();
     const boots = devs.filter((d) => d.vendorId === VID && d.productId === BOOT_PID);
-    if (boots.length === 1) {
+    if (boots.length > 0) {
       await runJob(() => connectBootDevice(boots[0], "Reconnected WebHID bootloader 2dc8:3208"));
+    } else {
+      log("Auto-reconnect: no authorized 2dc8:3208 bootloader returned by browser");
     }
   } catch (err) {
     log(`Bootloader auto-reconnect skipped: ${err.message}`);
