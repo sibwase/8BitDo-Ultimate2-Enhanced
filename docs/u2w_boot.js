@@ -662,7 +662,7 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
     }
   }
 
-  // Fallback heuristic for older custom builds whose .cave differs from latest dist.
+  // Fallback for older custom builds whose .cave/.cave_ext differs from latest dist.
   let variant = null;
   if (!isAllBytes(tail, 0xff) || !isAllBytes(app.subarray(0x286b0 - APP_START, 0x28800 - APP_START), 0)) {
     variant = "switch2";
@@ -690,22 +690,54 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
       }
     }
   }
+  // Stable fallback across builds: .elite_map_len at 0x1b92c (198=series, 219=elite, 113=elite-legacy).
+  if (!xbox) {
+    const mapLenByte = readRegion(0x1b92c, 1);
+    if (mapLenByte) {
+      const m = mapLenByte[0];
+      if (m === 198) xbox = "series";
+      else if (m === 219) xbox = "elite";
+      else if (m === 113) xbox = "elite-legacy";
+    }
+  }
+
+  // Locate Home Ring duty word via adjacent [home_ring_duty_on, home_ring_duty_zero] literal pair.
+  const scanHomeRingPair = (bytes) => {
+    const hits = [];
+    for (let i = 0; i + 8 <= bytes.length; i += 4) {
+      const w0 = readU32LE(bytes, i);
+      const w1 = readU32LE(bytes, i + 4);
+      if ((w0 >>> 16) === HOME_RING_PWM_PERIOD && (w0 & 0xffff) <= HOME_RING_PWM_PERIOD &&
+          w1 === ((HOME_RING_PWM_PERIOD << 16) >>> 0)) {
+        hits.push(w0 & 0xffff);
+      }
+    }
+    return hits.length === 1 ? hits[0] : null;
+  };
 
   let homeRingMode = "unknown";
   let homeRingPct = null;
   let homeRingLabel = "Unknown (older build)";
   if (variant && distDocs[variant]) {
     const hookSecs = (distDocs[variant].sections || []).filter((s) => HOME_RING_HOOK_SECTIONS.has(s.name));
-    if (hookSecs.length === HOME_RING_HOOK_SECTIONS.size) {
-      const allPatched = hookSecs.every((s) => {
-        const exp = hexToBytes(s.data_hex);
-        const act = readRegion(Number(s.flash_addr), exp.length);
-        return act && bytesEqual(act, exp);
-      });
-      if (!allPatched) {
-        homeRingMode = "stock";
-        homeRingLabel = "Stock GPIO (or older hooks)";
+    const initHook = hookSecs.find((s) => s.name === ".hook_home_ring_init");
+    const initBytes = initHook ? readRegion(Number(initHook.flash_addr), 2) : null;
+    // Stock v1.10 halfword at 0x0f71c (.hook_home_ring_init) is 0xa210.
+    const hasPatchedInit = initBytes && readU16LE(initBytes, 0) !== 0xa210;
+    if (hasPatchedInit) {
+      const region = variant === "switch2"
+        ? tail
+        : readRegion(0x0a040, 12224);
+      const ticks = region ? scanHomeRingPair(region) : null;
+      if (ticks !== null) {
+        const pct = Number(((ticks * 100) / HOME_RING_PWM_PERIOD).toFixed(2));
+        homeRingMode = "pwm";
+        homeRingPct = pct;
+        homeRingLabel = `${pct}% PWM`;
       }
+    } else if (initBytes && readU16LE(initBytes, 0) === 0xa210) {
+      homeRingMode = "stock";
+      homeRingLabel = "Stock GPIO";
     }
   }
 

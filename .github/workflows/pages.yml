@@ -127,6 +127,13 @@ jobs:
           if (det.kind !== "exact" || det.variant !== "switch2" || det.xbox !== "elite-legacy" || det.homeRingPct !== 100) {
             throw new Error(`detectInstalledConfig failed: ${JSON.stringify(det)}`);
           }
+          // Smoke-test older-build fallback (flip 1 byte inside .cave_ext, verify variant/xbox/homeRing still detected).
+          const olderApp = fakeApp.slice();
+          olderApp[IMAGE_SIZE] ^= 0xff;
+          const detOld = detectInstalledConfig(olderApp, distDocs, null);
+          if (detOld.kind !== "older" || detOld.variant !== "switch2" || detOld.xbox !== "elite-legacy" || detOld.homeRingPct !== 100) {
+            throw new Error(`detectInstalledConfig older fallback failed: ${JSON.stringify(detOld)}`);
+          }
           const r = buildBootPacket(CMD_READ, { addr: 0x5000, length: 46 });
           if (r[13] !== 0x00 || r[14] !== 0x50) throw new Error("read addr");
           if (crc16Modbus(new Uint8Array([0x01, 0x02])) === 0) throw new Error("crc16");
