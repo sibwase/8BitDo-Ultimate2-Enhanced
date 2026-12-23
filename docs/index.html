@@ -5,16 +5,16 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>8BitDo Ultimate 2 Enhanced — Web Flasher</title>
-  <meta name="description" content="Unofficial WebHID firmware patcher, live tuning, backup manager, and diagnostics for the 8BitDo Ultimate 2 Wireless (v1.10).">
+  <title>8BitDo Ultimate 2 Patcher — Web Flasher</title>
+  <meta name="description" content="Unofficial WebHID firmware patcher, live tuning, backup manager, and diagnostics for the 8BitDo Ultimate 2 Wireless (v1.10 only).">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <strong>8BitDo Ultimate 2 Enhanced</strong>
-        <span class="subtitle">Unofficial · v1.10</span>
+        <strong>8BitDo Ultimate 2 Patcher</strong>
+        <span class="subtitle">Unofficial · Wireless v1.10 only</span>
       </div>
 
       <nav class="tabs" role="tablist" aria-label="Sections">
@@ -35,7 +35,7 @@
     <section class="banner warn" id="nohid-banner" hidden>
       <div>
         <h2>WebHID is not available in this browser</h2>
-        <p>Direct flashing, live tuning, and IMU inspection require a Chromium browser (Chrome, Edge, Brave, Opera). Offline patching, CLI commands, and Diagnostics still work.</p>
+        <p>Requires Chromium (Chrome, Edge, Brave, Opera). Offline patching and Diagnostics still work (see <strong>Help</strong>).</p>
       </div>
     </section>
 
@@ -46,13 +46,13 @@
           <div class="hero-text">
             <h1 id="fw-title">No controller connected</h1>
             <p class="muted" id="fw-note">Power off, hold <strong>LB + RB</strong>, and plug in USB to enter boot mode (<code>2dc8:3208</code>).</p>
-            <div class="chips" id="fw-chips" hidden></div>
           </div>
           <div class="actions">
             <button id="connect-btn" class="btn primary" type="button">Connect Bootloader…</button>
             <button id="read-btn" class="btn secondary" type="button" disabled>Read Again</button>
           </div>
         </div>
+        <div class="chips" id="fw-chips" hidden></div>
       </section>
 
       <section class="card step-card">
@@ -60,13 +60,13 @@
           <h2><span class="step">1</span>Back Up</h2>
           <span class="pill">Read-only</span>
         </div>
-        <p class="muted">Save your stock v1.10 image (<code>0x23800</code> B) to this browser and download a copy before flashing.</p>
-        <p class="muted">Already on custom firmware with a saved backup? Skip to Step 2 &amp; 3.</p>
+        <p class="muted">Save your stock v1.10 image (<code>0x23800</code> B) before flashing.</p>
+        <p class="muted">Already have a stock backup? Skip to Step 2 &amp; 3.</p>
         <div class="actions">
           <button id="backup-btn" class="btn secondary job" type="button">Back Up Stock v1.10</button>
           <button id="backup-full-btn" class="btn ghost job" type="button">Full 512 KiB Dump</button>
           <button id="backups-open-btn" class="btn ghost" type="button">Your Backups…</button>
-          <span class="muted sm" id="backup-status"></span>
+          <span class="pill" id="backup-status" hidden></span>
         </div>
       </section>
 
@@ -74,21 +74,30 @@
         <section class="card">
           <div class="card-head">
             <h2><span class="step">2</span>Options</h2>
-            <span class="pill">Flash-time</span>
+            <span class="pill">Customize</span>
           </div>
 
           <div class="opt-stack">
             <div class="opt-group">
-              <label class="opt-label">Switch mode variant</label>
+              <div class="row-between">
+                <label class="opt-label">Switch mode variant</label>
+                <span class="opt-diff" id="diff-variant" hidden></span>
+              </div>
               <div class="seg seg-fill" role="radiogroup" aria-label="Switch mode variant" id="opt-variant">
                 <button type="button" class="on" data-value="switch2">Switch 2 Pro</button>
                 <button type="button" data-value="switch1">Switch 1 Pro</button>
               </div>
-              <small class="muted">Switch 2: Pro 2 BLE &amp; USB. Switch 1: BLE (macOS/Linux/PC) &amp; wired Switch 1.</small>
+              <div class="switch-notes">
+                <small class="muted">Native Pro 2 BLE &amp; USB.</small>
+                <small class="muted">BLE (macOS/Linux/PC) &amp; wired Switch 1.</small>
+              </div>
             </div>
 
             <div class="opt-group">
-              <label class="opt-label">Xbox BLE profile</label>
+              <div class="row-between">
+                <label class="opt-label">Xbox BLE profile</label>
+                <span class="opt-diff" id="diff-xbox" hidden></span>
+              </div>
               <div class="seg seg-fill" role="radiogroup" aria-label="Xbox BLE profile" id="opt-xbox">
                 <button type="button" class="on" data-value="series">Series X|S</button>
                 <button type="button" data-value="elite">Elite 2</button>
@@ -104,7 +113,7 @@
             <div class="opt-group">
               <div class="row-between">
                 <label class="opt-label" for="opt-ring-slider">Home Ring brightness default</label>
-                <span class="mono sm" id="opt-ring-label">100% PWM</span>
+                <span class="opt-label-right"><span class="opt-diff" id="diff-ring" hidden></span><span class="mono sm" id="opt-ring-label">100% PWM</span></span>
               </div>
               <div class="ring-controls">
                 <input id="opt-ring-slider" type="range" min="0" max="100" step="1" value="100">
@@ -117,7 +126,7 @@
                   <button type="button" class="btn ghost xs" data-ring="stock">Stock GPIO</button>
                 </div>
               </div>
-              <small class="muted">Default 100% PWM. Stock GPIO skips Home Ring hooks. Override live in Tuning.</small>
+              <small class="muted">Stock GPIO skips PWM hooks. Override live in Tuning.</small>
             </div>
           </div>
         </section>
@@ -128,17 +137,13 @@
             <span class="pill accent">Flashes device</span>
           </div>
 
-          <div class="source-row">
-            <span class="muted sm">Stock v1.10 base image:</span>
-            <div class="seg sm" id="base-source">
-              <button type="button" class="on" data-base="backup">Saved Backup / Device</button>
-              <button type="button" data-base="file">Local .bin / .dat…</button>
-            </div>
-            <input type="file" id="base-file-input" accept=".bin,.dat" hidden>
-            <span class="muted sm" id="base-file-label"></span>
+          <p class="muted sm" id="base-auto-note">Uses your saved stock v1.10 backup (Step 1).</p>
+          <div class="changes-box">
+            <span class="opt-label" id="changes-heading">Changes</span>
+            <p class="muted sm" id="changes-empty">Connect in Bootloader mode to preview changes.</p>
+            <ul class="review-list" id="review-summary" hidden></ul>
           </div>
-
-          <ul class="review-list" id="review-summary"></ul>
+          <input type="file" id="base-file-input" accept=".bin,.dat" hidden>
 
           <label class="check-row" for="opt-recover">
             <input type="checkbox" id="opt-recover">
@@ -156,8 +161,8 @@
 
       <section class="card step-card">
         <div class="card-head">
-          <h2><span class="step">4</span>Restore Stock v1.10</h2>
-          <span class="pill">Replaces app</span>
+            <h2><span class="step">4</span>Restore Stock v1.10</h2>
+            <span class="pill">Reverts to stock</span>
         </div>
         <p class="muted">Restores <code>[0x5000, 0x28800)</code> and clears <code>.cave_ext</code> tail. Bond &amp; mode sectors (<code>0x2b000</code>/<code>0x2c000</code>) stay untouched.</p>
         <div class="actions">
@@ -172,7 +177,7 @@
         <div class="hero-main">
           <div>
             <h1 id="tune-title">Live Tuning (USB D-Input)</h1>
-            <p class="muted" id="tune-note">Requires Enhanced firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller…</strong>.</p>
+            <p class="muted" id="tune-note">Requires updated custom firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller…</strong>.</p>
           </div>
           <div class="actions">
             <button id="tune-connect-btn" class="btn primary" type="button">Connect Controller…</button>
@@ -259,19 +264,45 @@
       <div class="fw-grid">
         <section class="card">
           <div class="card-head">
-            <h2>Stick Circularity Test</h2>
+            <div class="head-with-tip">
+              <h2>Stick Test</h2>
+              <span class="info-tip" tabindex="0" aria-label="How to calibrate sticks and triggers">
+                <span class="info-trigger">How to calibrate</span>
+                <span class="info-popover" role="tooltip">
+                  <strong>8BitDo calibration:</strong>
+                  <ol>
+                    <li>Power on the controller.</li>
+                    <li>Hold both <b>LB</b>, <b>RB</b> and <b>+</b>, <b>−</b> for ~8 seconds (LED may blink on some builds).</li>
+                    <li>Rotate both sticks slowly <b>2–3 full circles</b> along their rim.</li>
+                    <li>Press <b>LT</b> and <b>RT</b> fully down <b>2–3 times</b>.</li>
+                    <li>Press both <b>LB</b>, <b>RB</b> and <b>+</b>, <b>−</b> again to save and exit.</li>
+                  </ol>
+                </span>
+              </span>
+            </div>
             <button id="circ-reset-btn" class="btn ghost xs" type="button">Reset</button>
           </div>
-          <p class="muted sm">Rotate both sticks along their rim to measure circularity error.</p>
+          <p class="muted sm">Check outer circularity and resting center drift/noise.</p>
           <div class="circ-grid">
             <div class="circ-box">
-              <canvas id="circ-left" width="180" height="180"></canvas>
-              <div class="circ-meta"><span>Left stick</span><strong class="mono" id="circ-left-err">—</strong></div>
+              <canvas id="circ-left" width="188" height="188"></canvas>
+              <div class="stick-stats">
+                <div class="circ-meta"><span>Left circularity</span><strong class="mono" id="circ-left-err">—</strong></div>
+                <div class="circ-meta"><span>Center / peak</span><span class="mono sm" id="circ-left-drift">—</span></div>
+              </div>
             </div>
             <div class="circ-box">
-              <canvas id="circ-right" width="180" height="180"></canvas>
-              <div class="circ-meta"><span>Right stick</span><strong class="mono" id="circ-right-err">—</strong></div>
+              <canvas id="circ-right" width="188" height="188"></canvas>
+              <div class="stick-stats">
+                <div class="circ-meta"><span>Right circularity</span><strong class="mono" id="circ-right-err">—</strong></div>
+                <div class="circ-meta"><span>Center / peak</span><span class="mono sm" id="circ-right-drift">—</span></div>
+              </div>
             </div>
+          </div>
+          <div class="circ-scale">
+            <span><i class="lg-ok"></i>≤8%</span>
+            <span><i class="lg-warn"></i>8–15%</span>
+            <span><i class="lg-err"></i>&gt;15%</span>
           </div>
         </section>
 
@@ -382,7 +413,7 @@
       <div class="hbody" id="help-body">
         <section data-hsec="start">
           <h4>Getting Started</h4>
-          <p>This browser tool patches, tunes, and tests the <b>8BitDo Ultimate 2 Wireless</b> (stock firmware <code>v1.10</code>) over WebHID. It needs a Chromium browser (Chrome, Edge, Brave, Opera). Firefox and Safari do not support WebHID.</p>
+          <p>This browser tool patches, tunes, and tests the <b>8BitDo Ultimate 2 Wireless</b> (stock firmware <code>v1.10</code> only; <b>not</b> Ultimate 2 Bluetooth or 2C) over WebHID. It needs a Chromium browser (Chrome, Edge, Brave, Opera). Firefox and Safari do not support WebHID.</p>
           <ol class="help-steps">
             <li>Unplug USB and hold <b>Home</b> until the LEDs turn off.</li>
             <li>Hold <b>LB + RB</b> and plug in USB. The controller enters bootloader mode (<code>2dc8:3208</code>).</li>
@@ -409,7 +440,7 @@
 
         <section data-hsec="tuning" hidden>
           <h4>Live Tuning</h4>
-          <p>Requires the updated Enhanced firmware. Hold <b>B</b> while plugging in USB for wired D-Input mode, open <b>Tuning</b>, and click <b>Connect Controller…</b>.</p>
+          <p>Requires the updated custom firmware. Hold <b>B</b> while plugging in USB for wired D-Input mode, open <b>Tuning</b>, and click <b>Connect Controller…</b>.</p>
           <ul>
             <li><b>Home Ring brightness</b> — dragging previews immediately in RAM with zero flash wear. <b>Save to Controller</b> persists it in <code>S2BD</code> across USB, 2.4 GHz, and Bluetooth reboots.</li>
             <li><b>Rumble strength</b> — scales Switch 1/2, Xbox, and D-Input rumble in 2% steps (<code>0–100%</code>). <b>Test Pulse</b> runs a 1-second check. Save persists in <code>S2BD</code>.</li>
@@ -450,7 +481,7 @@
           </ul>
           <p>Unofficial open-source project under the MIT License. Not affiliated with 8BitDo. No proprietary firmware is hosted or distributed by this site.</p>
           <ul>
-            <li><a href="https://github.com/sibwase/8BitDo-Ultimate2-Enhanced" target="_blank" rel="noopener">sibwase/8BitDo-Ultimate2-Enhanced</a> — this fork, WebHID flasher, live tuning, and diagnostics.</li>
+            <li><a href="https://github.com/sibwase/8BitDo-Ultimate2-Patcher" target="_blank" rel="noopener">sibwase/8BitDo-Ultimate2-Patcher</a> — this fork, WebHID flasher, live tuning, and diagnostics.</li>
             <li><a href="https://github.com/ClosetPie107/8bitdo-u2w-custom-firmware" target="_blank" rel="noopener">ClosetPie107/8bitdo-u2w-custom-firmware</a> — upstream U2W firmware patches and flasher.</li>
             <li><a href="https://github.com/padok/8bit-modkit" target="_blank" rel="noopener">padok/8bit-modkit</a> — UI layout, Help modal structure, and animated controller SVG inspiration.</li>
           </ul>

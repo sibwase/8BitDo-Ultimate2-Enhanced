@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// UI controller for the 8BitDo Ultimate 2 Enhanced WebHID flasher, live tuning, and diagnostics.
+// UI controller for the 8BitDo Ultimate 2 Patcher WebHID flasher, live tuning, and diagnostics.
 
 import {
   APP_START,
@@ -62,16 +62,21 @@ ${svgFace(215, 43, "Y")}${svgFace(198, 60, "X")}${svgFace(232, 60, "B")}${svgFac
 </svg>`;
 
 const STD_BUTTONS = ["A", "B", "X", "Y", "LB", "RB", "LT", "RT", "View", "Menu", "L3", "R3", "Up", "Down", "Left", "Right", "Home"];
-const CONTROLS = [
+const CONTROLS_BASE = [
   "A", "B", "X", "Y",
   "Down", "Right", "Up", "Left",
   "LT", "RT", "LB", "RB",
   "View", "Home", "Menu",
   "LS", "L3", "RS", "R3",
-  "PR", "PL", "L4", "R4",
 ];
 const PADDLE_KEYS = ["PR", "PL", "L4", "R4"];
+const CONTROLS_FULL = [...CONTROLS_BASE, ...PADDLE_KEYS];
 const EXTRA_BUTTON_IDX = { R4: 17, PR: 18, L4: 19, PL: 20 };
+
+function supportsPaddles(gp, modeName) {
+  if (gp && gp.buttons.length > 17) return true;
+  return Boolean(modeName.startsWith("8BitDo Stock") && state.motionDev && state.motionLast?.paddles);
+}
 const CONTROL_LABELS = {
   L3: "Left stick press",
   R3: "Right stick press",
@@ -109,8 +114,6 @@ const state = {
   variant: "switch2",
   xbox: "series",
   homeRing: "100",
-  baseSource: "backup",
-  localBase: null,
   activeBackup: null,
   patchCache: new Map(),
   logs: [],
@@ -127,6 +130,7 @@ const state = {
   gpSnapshots: new Map(),
   gpCircDirty: true,
   gpMode: "",
+  gpControls: CONTROLS_BASE,
   gpLastSeenSig: "",
   gpLastPressedSig: "",
   rumbleBusy: false,
@@ -134,6 +138,10 @@ const state = {
   circR: new Float32Array(CIRC_BINS),
   circPosL: [0, 0],
   circPosR: [0, 0],
+  driftPeakL: 0,
+  driftPeakR: 0,
+  restSinceL: 0,
+  restSinceR: 0,
   confirmResolve: null,
 };
 
@@ -230,18 +238,31 @@ function updateHeroArt() {
 
 function syncTuneButtons() {
   const off = state.busy || !state.tunePad;
+  const hrOk = !state.tuneInfo || ((state.tuneInfo.features ?? 1) & 1) !== 0;
   $("tune-refresh-btn").disabled = off;
-  $("tune-save-btn").disabled = off;
-  $("tune-reset-btn").disabled = off;
+  $("tune-save-btn").disabled = off || !hrOk;
+  $("tune-reset-btn").disabled = off || !hrOk;
+  $("tune-ring-slider").disabled = state.busy || (Boolean(state.tuneInfo) && !hrOk);
+  document.querySelectorAll("#tune-ring-presets button").forEach((b) => {
+    b.disabled = state.busy || (Boolean(state.tuneInfo) && !hrOk);
+  });
   $("tune-rumble-test-btn").disabled = off;
   $("tune-rumble-save-btn").disabled = off;
   $("tune-rumble-reset-btn").disabled = off;
 }
 
+function cancelPendingLiveRing() {
+  if (state.tuneSendTimer) {
+    clearTimeout(state.tuneSendTimer);
+    state.tuneSendTimer = null;
+  }
+  state.tunePendingPct = null;
+}
+
 function setBusy(busy) {
   state.busy = busy;
   document.querySelectorAll(".job").forEach((b) => { b.disabled = busy; });
-  document.querySelectorAll("#opt-variant button, #opt-xbox button, #opt-ring-presets button, #base-source button").forEach((b) => {
+  document.querySelectorAll("#opt-variant button, #opt-xbox button, #opt-ring-presets button").forEach((b) => {
     b.disabled = busy;
   });
   $("opt-ring-slider").disabled = busy;
@@ -312,7 +333,7 @@ function updateTuneUi() {
 
   if (!connected) {
     $("tune-title").textContent = "Live Tuning (USB D-Input)";
-    $("tune-note").innerHTML = "Requires Enhanced firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller…</strong>.";
+    $("tune-note").innerHTML = "Requires updated custom firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller…</strong>.";
     chips.hidden = true;
     pill.textContent = "Preview only";
     saveState.innerHTML = "Dragging previews live in RAM. Save persists in <code>S2BD</code> across reboots.";
@@ -352,18 +373,21 @@ function updateTuneUi() {
   const slotName = SLOT_NAMES[info.btSlot] || `Slot ${info.btSlot}`;
   const savedHr = decodeHomeRingCfg(info.savedHrCfg);
   const activeHr = decodeHomeRingCfg(info.activeHrCfg);
-  const dirty = info.activeHrCfg !== info.savedHrCfg;
+  const hrSupported = ((info.features ?? 1) & 1) !== 0;
+  const dirty = hrSupported && info.activeHrCfg !== info.savedHrCfg;
 
   $("tune-title").textContent = xboxName ? `Connected — ${varName} · ${xboxName}` : `Connected — ${varName}`;
   $("tune-note").textContent = "Wired D-Input active. Changes apply over USB without reflashing.";
-  pill.textContent = dirty ? "Unsaved live preview" : "Synced with flash";
+  pill.textContent = !hrSupported ? "Stock GPIO (disabled)" : dirty ? "Unsaved live preview" : "Synced with flash";
 
   chips.hidden = false;
   chips.innerHTML = "";
   addChip(chips, `USB: ${wiredName}`, "ok");
   addChip(chips, `BT slot: ${slotName} (${btName})`);
   if (info.batteryPct !== null && info.batteryPct <= 100) addChip(chips, `Battery: ${info.batteryPct}%`, "ok");
-  if (dirty) {
+  if (!hrSupported) {
+    addChip(chips, "Ring: Stock GPIO");
+  } else if (dirty) {
     addChip(chips, `Ring saved: ${savedHr.label}`, "warn");
     addChip(chips, `Ring live: ${activeHr.label}`, "warn");
   } else {
@@ -378,11 +402,13 @@ function updateTuneUi() {
     addChip(chips, `Rumble: ${info.savedRumblePct}%`, "ok");
   }
 
-  saveState.textContent = dirty
-    ? `Live ${activeHr.label} (saved ${savedHr.label}). Save to persist.`
-    : savedHr.mode === "default"
-      ? "Using flash default. Move slider to preview a live override."
-      : `Saved override: ${savedHr.label}. Persists across reboots.`;
+  saveState.textContent = !hrSupported
+    ? "Flashed with Stock GPIO. Reflash with PWM to enable live dimming."
+    : dirty
+      ? `Live ${activeHr.label} (saved ${savedHr.label}). Save to persist.`
+      : savedHr.mode === "default"
+        ? "Using flash default. Move slider to preview a live override."
+        : `Saved override: ${savedHr.label}. Persists across reboots.`;
 
   $("tune-ring-label").textContent = `${state.tunePreviewPct}% PWM`;
   updateRingOrb(state.tunePreviewPct);
@@ -411,20 +437,70 @@ function formatXboxShort(x) {
   return x === "series" ? "Series X|S" : x === "elite" ? "Elite 2" : x === "elite-legacy" ? "Elite 2 Legacy" : "Unknown";
 }
 
-function diffTag(cur, next) {
-  if (!cur) return "";
-  return cur === next ? " (unchanged)" : ` (was ${cur})`;
+function setOptionDiff(id, cur, next) {
+  const el = $(id);
+  if (!el) return;
+  if (!cur) {
+    el.hidden = true;
+    el.className = "opt-diff";
+    el.textContent = "";
+    return;
+  }
+  const changed = cur !== next;
+  el.hidden = false;
+  el.className = changed ? "opt-diff changed" : "opt-diff";
+  el.textContent = changed ? `Changed (was ${cur})` : "Current";
+}
+
+function preselectFromInstalled(cfg) {
+  if (!cfg || cfg.kind === "stock") return;
+  if (cfg.variant === "switch1" || cfg.variant === "switch2") {
+    state.variant = cfg.variant;
+    setToggleGroup("#opt-variant button", "value", state.variant);
+  }
+  if (cfg.xbox === "series" || cfg.xbox === "elite" || cfg.xbox === "elite-legacy") {
+    state.xbox = cfg.xbox;
+    setToggleGroup("#opt-xbox button", "value", state.xbox);
+  }
+  if (cfg.homeRingMode === "stock") {
+    state.homeRing = "stock";
+    setToggleGroup("#opt-ring-presets button", "ring", "stock");
+  } else if (cfg.homeRingMode === "pwm" && typeof cfg.homeRingPct === "number") {
+    const pct = String(Math.round(cfg.homeRingPct));
+    state.homeRing = pct;
+    $("opt-ring-slider").value = pct;
+    setToggleGroup("#opt-ring-presets button", "ring", pct);
+  }
+  updateRingAndReview();
+}
+
+function updateBaseAutoNote() {
+  const el = $("base-auto-note");
+  if (!el) return;
+  if (state.activeBackup) {
+    el.textContent = "Base: saved stock v1.10 backup.";
+    return;
+  }
+  if (state.deviceInfo && state.deviceInfo.curSha === STOCK_IMAGE_SHA256) {
+    el.textContent = "Base: connected stock v1.10 device (save a backup in Step 1 first).";
+    return;
+  }
+  el.innerHTML = `No stock v1.10 backup loaded — use Step 1 or <button type="button" id="base-import-inline">import .bin / .dat…</button>`;
+  const btn = $("base-import-inline");
+  if (btn) btn.onclick = () => $("base-file-input").click();
 }
 
 function updateReviewSummary() {
+  updateBaseAutoNote();
   const hr = parseHomeRingOption(state.homeRing);
   const xboxLabels = {
-    series: "Series X|S (045e:0b13 — broadest XInput compatibility)",
-    elite: "Elite 2 (045e:0b22 — Windows XInput + Steam paddles)",
-    "elite-legacy": "Elite 2 Legacy (045e:0b05 — macOS/iOS paddles + Linux Steam)",
+    series: "Series X|S (045e:0b13)",
+    elite: "Elite 2 (045e:0b22)",
+    "elite-legacy": "Elite 2 Legacy (045e:0b05)",
   };
-  const cfg = state.deviceInfo?.installedCfg || null;
-  const isCustom = cfg && cfg.kind !== "stock";
+  const info = state.deviceInfo;
+  const cfg = info?.installedCfg || null;
+  const isCustom = Boolean(cfg && cfg.kind !== "stock");
   const nextVariantLabel = formatVariantShort(state.variant);
   const nextXboxLabel = formatXboxShort(state.xbox);
   const nextHrLabel = hr.mode === "stock" ? "Stock GPIO" : `${hr.label} PWM`;
@@ -433,37 +509,78 @@ function updateReviewSummary() {
   const curXbox = isCustom && cfg.xbox ? formatXboxShort(cfg.xbox) : null;
   const curHr = isCustom && cfg.homeRingMode !== "unknown" ? cfg.homeRingLabel : null;
 
-  const items = [
-    `Switch: ${state.variant === "switch2" ? "Switch 2 Pro (057e:2069)" : "Switch 1 Pro (057e:2009)"}${curVariant ? diffTag(curVariant, nextVariantLabel) : ""}`,
-    `Xbox: ${xboxLabels[state.xbox] || state.xbox}${curXbox ? diffTag(curXbox, nextXboxLabel) : ""}`,
-    `Home Ring: ${hr.mode === "stock" ? "Stock GPIO (no hooks)" : `${hr.label} PWM`}${curHr ? diffTag(curHr, nextHrLabel) : ""}`,
-    `Base: ${state.baseSource === "file" ? (state.localBase ? state.localBase.name : "none selected") : (state.activeBackup ? `saved backup (${state.activeBackup.sha.slice(0, 10)}…)` : "connected stock v1.10")}`,
-  ];
-  if (cfg) {
-    if (cfg.kind === "exact") {
-      items.push("Installed: matches latest build.");
-    } else if (cfg.kind === "older") {
-      items.push("Installed: older / custom build.");
-    } else if (cfg.kind === "stock") {
-      items.push("Installed: stock v1.10.");
-    }
-  }
+  setOptionDiff("diff-variant", curVariant, nextVariantLabel);
+  setOptionDiff("diff-xbox", curXbox, nextXboxLabel);
+  setOptionDiff("diff-ring", curHr, nextHrLabel);
+
+  const heading = $("changes-heading");
+  const empty = $("changes-empty");
   const ul = $("review-summary");
+
+  if (!info) {
+    heading.textContent = "Changes";
+    empty.hidden = false;
+    empty.textContent = "Connect in Bootloader mode to preview changes.";
+    ul.hidden = true;
+    ul.innerHTML = "";
+    return;
+  }
+
+  empty.hidden = true;
+  ul.hidden = false;
+  heading.textContent = isCustom ? "Changes" : "Will install";
+
+  const items = [];
+  if (isCustom) {
+    if (curVariant && curVariant !== nextVariantLabel) {
+      items.push({ text: `Switch: ${curVariant} → ${nextVariantLabel}` });
+    } else if (!curVariant) {
+      items.push({ text: `Switch: ${state.variant === "switch2" ? "Switch 2 Pro (057e:2069)" : "Switch 1 Pro (057e:2009)"}` });
+    }
+    if (curXbox && curXbox !== nextXboxLabel) {
+      items.push({ text: `Xbox: ${curXbox} → ${xboxLabels[state.xbox] || nextXboxLabel}` });
+    } else if (!curXbox) {
+      items.push({ text: `Xbox: ${xboxLabels[state.xbox] || nextXboxLabel}` });
+    }
+    if (curHr && curHr !== nextHrLabel) {
+      items.push({ text: `Home Ring: ${curHr} → ${nextHrLabel}` });
+    } else if (!curHr) {
+      items.push({ text: `Home Ring: ${nextHrLabel}` });
+    }
+    if (cfg.kind === "older") {
+      items.push({ text: "Build: update to latest release" });
+    }
+    if (items.length === 0) {
+      items.push({ text: "No changes — matches installed build.", cls: "no-changes" });
+    }
+  } else {
+    items.push({ text: `Switch: ${state.variant === "switch2" ? "Switch 2 Pro (057e:2069)" : "Switch 1 Pro (057e:2009)"}` });
+    items.push({ text: `Xbox: ${xboxLabels[state.xbox] || nextXboxLabel}` });
+    items.push({ text: `Home Ring: ${nextHrLabel}` });
+  }
+
   ul.innerHTML = "";
-  for (const text of items) {
+  for (const item of items) {
     const li = document.createElement("li");
-    li.textContent = text;
+    if (item.cls) li.className = item.cls;
+    li.textContent = item.text;
     ul.appendChild(li);
   }
 }
 
 function updateBackupStatus(count = null) {
+  const el = $("backup-status");
   if (state.activeBackup) {
-    $("backup-status").textContent = `Active stock v1.10 (${state.activeBackup.sha.slice(0, 10)}…)`;
-  } else if (count !== null) {
-    $("backup-status").textContent = `${count} backup(s) stored`;
+    el.hidden = false;
+    el.className = "pill accent";
+    el.textContent = "Active stock v1.10";
+  } else if (count !== null && count > 0) {
+    el.hidden = false;
+    el.className = "pill";
+    el.textContent = `${count} backup(s) stored`;
   } else {
-    $("backup-status").textContent = "";
+    el.hidden = true;
+    el.textContent = "";
   }
 }
 
@@ -592,7 +709,11 @@ async function readDeviceState({ quiet = false } = {}) {
     }
   }
 
+  const hadSameSha = state.deviceInfo && state.deviceInfo.curSha === curSha;
   state.deviceInfo = { pid, bootSha, metaOk, metaMsg, curApp, curTail, curSha, appAndTail, hasTail, installedCfg };
+  if (!hadSameSha && installedCfg && installedCfg.kind !== "stock") {
+    preselectFromInstalled(installedCfg);
+  }
   renderDeviceInfo();
   updateReviewSummary();
   if (!quiet) setStatus("Ready", "ok", null);
@@ -600,17 +721,13 @@ async function readDeviceState({ quiet = false } = {}) {
 }
 
 async function resolveStockBase() {
-  if (state.baseSource === "file") {
-    if (!state.localBase) throw new Error("Choose a local stock v1.10 .bin or .dat file first");
-    return loadStockImage(state.localBase.bytes);
-  }
   if (state.activeBackup) {
     return loadStockImage(state.activeBackup.bytes);
   }
   if (state.deviceInfo && state.deviceInfo.curSha === STOCK_IMAGE_SHA256) {
     return loadStockImage(state.deviceInfo.curApp);
   }
-  throw new Error("No stock v1.10 base image available. Back up your stock controller or choose a local .bin/.dat file.");
+  throw new Error("No stock v1.10 backup loaded. Back up your stock controller or import a .bin/.dat file in Step 1.");
 }
 
 async function runPlan(isRestore, execute) {
@@ -795,8 +912,6 @@ async function refreshBackupsUi() {
     use.textContent = "Use";
     use.onclick = () => {
       state.activeBackup = row;
-      state.baseSource = "backup";
-      setToggleGroup("#base-source button", "base", "backup");
       updateBackupStatus(rows.length);
       updateReviewSummary();
       $("backups-dialog").close();
@@ -858,6 +973,8 @@ function loadGamepadSession(gpKey) {
       circR: new Float32Array(CIRC_BINS),
       circPosL: [0, 0],
       circPosR: [0, 0],
+      driftPeakL: 0,
+      driftPeakR: 0,
     };
     state.gpSessions.set(gpKey, rec);
   }
@@ -866,6 +983,10 @@ function loadGamepadSession(gpKey) {
   state.circR = rec.circR;
   state.circPosL = rec.circPosL;
   state.circPosR = rec.circPosR;
+  state.driftPeakL = rec.driftPeakL;
+  state.driftPeakR = rec.driftPeakR;
+  state.restSinceL = 0;
+  state.restSinceR = 0;
 }
 
 function selectGamepad(index, { refreshBadge = true } = {}) {
@@ -959,9 +1080,11 @@ function mountGamepadEmpty(msg) {
 function mountGamepadLive(gp, modeName) {
   const area = $("gamepad-area");
   const hasRumble = Boolean(gp.vibrationActuator);
+  const showPaddles = supportsPaddles(gp, modeName);
+  state.gpControls = showPaddles ? CONTROLS_FULL : CONTROLS_BASE;
 
   const cleanName = gp.id.replace(/\s*\(.*$/, "").trim() || gp.id;
-  const vibText = hasRumble ? "Available (left & right motors)" : "Not available in this browser / mode";
+  const vibText = hasRumble ? "Available (left & right)" : "Not available here";
   const btn = (op, label) => `<button class="btn secondary sm" data-op="${op}"${hasRumble ? "" : " disabled"}>${label}</button>`;
 
   area.innerHTML = `<div class="test">
@@ -984,7 +1107,7 @@ function mountGamepadLive(gp, modeName) {
         <div><div class="tg-row"><span>LT</span><span class="mono sm" id="test-lt-pct">0%</span></div><i><i id="test-lt"></i></i></div>
         <div><div class="tg-row"><span>RT</span><span class="mono sm" id="test-rt-pct">0%</span></div><i><i id="test-rt"></i></i></div>
       </div>
-      <div class="seen" id="test-seen">${CONTROLS.map((c) => `<span data-c="${c}">${CONTROL_LABELS[c] || c}</span>`).join("")}<span class="count-inline" id="test-count"></span></div>
+      <div class="seen" id="test-seen">${state.gpControls.map((c) => `<span data-c="${c}">${CONTROL_LABELS[c] || c}</span>`).join("")}<span class="count-inline" id="test-count"></span></div>
       <p class="res">PR, PL, L4, R4 work via WebHID in Stock / D-Input. Xbox Elite paddles need Steam/SDL.</p>
     </div>
   </div>`;
@@ -1004,9 +1127,13 @@ function mountGamepadLive(gp, modeName) {
 }
 
 function paintSeen() {
+  let checked = 0;
+  for (const c of state.gpControls) {
+    if (state.gpSeen.has(c)) checked++;
+  }
   document.querySelectorAll("#test-seen [data-c]").forEach((el) => el.classList.toggle("s", state.gpSeen.has(el.dataset.c)));
   const count = $("test-count");
-  if (count) count.innerHTML = `<b>${state.gpSeen.size} of ${CONTROLS.length}</b> controls checked`;
+  if (count) count.innerHTML = `<b>${checked} of ${state.gpControls.length}</b> controls checked`;
 }
 
 async function runRumble(op) {
@@ -1038,7 +1165,8 @@ async function runRumble(op) {
 
 function updateCircSample(bins, x, y) {
   const r = Math.hypot(x, y);
-  if (r < 0.15) return false;
+  // Ignore inner travel (< 0.70) so flicking across center doesn't pollute unvisited rim angles.
+  if (r < 0.7) return false;
   let ang = Math.atan2(y, x);
   if (ang < 0) ang += Math.PI * 2;
   const idx = Math.floor((ang / (Math.PI * 2)) * CIRC_BINS) % CIRC_BINS;
@@ -1050,7 +1178,15 @@ function updateCircSample(bins, x, y) {
   return false;
 }
 
-function drawCircCanvas(canvasId, errId, bins, pos) {
+function errColor(pct, warnAt, errAt) {
+  return pct <= warnAt ? "#3fc8b4" : pct <= errAt ? "#e3b25a" : "#e8695b";
+}
+
+function errClass(pct, warnAt, errAt) {
+  return pct <= warnAt ? "stat-ok" : pct <= errAt ? "stat-warn" : "stat-err";
+}
+
+function drawCircCanvas(canvasId, errId, driftId, bins, pos, peakRest) {
   const canvas = $(canvasId);
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
@@ -1059,12 +1195,18 @@ function drawCircCanvas(canvasId, errId, bins, pos) {
   const cx = w / 2;
   const cy = h / 2;
   const rad = 68;
+  const step = (Math.PI * 2) / CIRC_BINS;
 
   ctx.clearRect(0, 0, w, h);
 
-  // Crosshair & ideal unit circle
-  ctx.strokeStyle = "#2a2f36";
+  // Inner concentric guides (50%, 75%) & crosshair
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.06)";
   ctx.lineWidth = 1;
+  for (const frac of [0.5, 0.75]) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad * frac, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   ctx.beginPath();
   ctx.moveTo(cx - rad - 10, cy);
   ctx.lineTo(cx + rad + 10, cy);
@@ -1072,69 +1214,148 @@ function drawCircCanvas(canvasId, errId, bins, pos) {
   ctx.lineTo(cx, cy + rad + 10);
   ctx.stroke();
 
-  ctx.strokeStyle = "#4d545e";
-  ctx.setLineDash([4, 4]);
+  // Compute filled bins, RMS error, and overshoot slivers outside r = 1.0
+  let filled = 0;
+  let sqErr = 0;
+  let firstIdx = -1;
+  for (let i = 0; i < CIRC_BINS; i++) {
+    const val = bins[i];
+    if (val > 0) {
+      filled++;
+      sqErr += (val - 1) * (val - 1);
+      if (firstIdx < 0) firstIdx = i;
+    }
+  }
+
+  if (firstIdx >= 0) {
+    // Soft outer-envelope polygon fill
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i <= CIRC_BINS; i++) {
+      const idx = i % CIRC_BINS;
+      const val = bins[idx];
+      if (val > 0) {
+        const a = idx * step;
+        const px = cx + Math.cos(a) * Math.min(val, 1.24) * rad;
+        const py = cy + Math.sin(a) * Math.min(val, 1.24) * rad;
+        if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+      }
+    }
+    ctx.closePath();
+    ctx.fillStyle = "rgba(63, 200, 180, 0.14)";
+    ctx.fill();
+
+    // Highlight only segments extending outside the ideal unit circle (r > 1.0)
+    for (let i = 0; i < CIRC_BINS; i++) {
+      const val = bins[i];
+      if (val <= 1.0) continue;
+      const overPct = (val - 1) * 100;
+      const a0 = i * step;
+      const a1 = a0 + step + 0.008;
+      const rr = Math.min(val, 1.24) * rad;
+      ctx.fillStyle = overPct <= 8
+        ? "rgba(63, 200, 180, 0.28)"
+        : overPct <= 15
+          ? "rgba(227, 178, 90, 0.36)"
+          : "rgba(232, 105, 91, 0.42)";
+      ctx.beginPath();
+      ctx.arc(cx, cy, rr, a0, a1);
+      ctx.arc(cx, cy, rad, a1, a0, true);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Color-graded outer trace over contiguous visited arcs (gaps stay open)
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = "round";
+    for (let s = 0; s < CIRC_BINS; s++) {
+      const i0 = (firstIdx + s) % CIRC_BINS;
+      const i1 = (i0 + 1) % CIRC_BINS;
+      const v0 = bins[i0];
+      const v1 = bins[i1];
+      if (v0 <= 0 || v1 <= 0) continue;
+      const devPct = Math.max(Math.abs(v0 - 1), Math.abs(v1 - 1)) * 100;
+      ctx.strokeStyle = errColor(devPct, 8, 15);
+      const a0 = i0 * step;
+      const a1 = i1 * step;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a0) * Math.min(v0, 1.24) * rad, cy + Math.sin(a0) * Math.min(v0, 1.24) * rad);
+      ctx.lineTo(cx + Math.cos(a1) * Math.min(v1, 1.24) * rad, cy + Math.sin(a1) * Math.min(v1, 1.24) * rad);
+      ctx.stroke();
+    }
+  }
+
+  // Dashed ideal unit circle (r = 1.0) on top
+  ctx.strokeStyle = "#9aa1ab";
+  ctx.globalAlpha = 0.65;
+  ctx.lineWidth = 1.1;
+  ctx.setLineDash([4, 3]);
   ctx.beginPath();
   ctx.arc(cx, cy, rad, 0, Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
 
-  // Captured outer envelope
-  let filled = 0;
-  let sqErr = 0;
-  ctx.beginPath();
-  let started = false;
-  for (let i = 0; i <= CIRC_BINS; i++) {
-    const idx = i % CIRC_BINS;
-    const val = bins[idx];
-    if (val > 0) {
-      if (i < CIRC_BINS) {
-        filled++;
-        sqErr += (val - 1) * (val - 1);
-      }
-      const a = (idx / CIRC_BINS) * Math.PI * 2;
-      const px = cx + Math.cos(a) * Math.min(val, 1.2) * rad;
-      const py = cy + Math.sin(a) * Math.min(val, 1.2) * rad;
-      if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
-    }
-  }
-  if (started) {
-    ctx.fillStyle = "rgba(63, 200, 180, 0.16)";
-    ctx.strokeStyle = ACCENT;
-    ctx.lineWidth = 2;
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Live dot
+  // Live stick position line + dot
   const lx = cx + pos[0] * rad;
   const ly = cy + pos[1] * rad;
-  ctx.fillStyle = "#e8eaed";
+  ctx.strokeStyle = "rgba(232, 234, 237, 0.35)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(lx, ly);
+  ctx.stroke();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.strokeStyle = "#101215";
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.arc(lx, ly, 4, 0, Math.PI * 2);
   ctx.fill();
+  ctx.stroke();
 
   const errEl = $(errId);
   if (errEl) {
-    if (filled < 6) {
-      errEl.textContent = "—";
+    const covPct = Math.round((filled / CIRC_BINS) * 100);
+    if (filled < 12) {
+      errEl.className = "mono";
+      errEl.textContent = covPct > 0 ? `${covPct}% swept` : "—";
     } else {
       const pct = Math.sqrt(sqErr / filled) * 100;
-      errEl.textContent = `${pct.toFixed(1)}%`;
+      errEl.className = `mono ${errClass(pct, 8, 15)}`;
+      errEl.textContent = covPct < 98 ? `${pct.toFixed(1)}% · ${covPct}%` : `${pct.toFixed(1)}%`;
     }
+  }
+
+  const driftEl = $(driftId);
+  if (driftEl) {
+    const rPct = Math.hypot(pos[0], pos[1]) * 100;
+    const peakPct = peakRest * 100;
+    driftEl.className = `mono sm ${rPct <= 25 ? errClass(Math.max(rPct, peakPct), 3, 8) : ""}`;
+    driftEl.textContent = rPct <= 25
+      ? `${rPct.toFixed(1)}% / ${peakPct.toFixed(1)}%`
+      : `— / ${peakPct.toFixed(1)}%`;
   }
 }
 
 function drawCircPlots() {
-  drawCircCanvas("circ-left", "circ-left-err", state.circL, state.circPosL);
-  drawCircCanvas("circ-right", "circ-right-err", state.circR, state.circPosR);
+  drawCircCanvas("circ-left", "circ-left-err", "circ-left-drift", state.circL, state.circPosL, state.driftPeakL);
+  drawCircCanvas("circ-right", "circ-right-err", "circ-right-drift", state.circR, state.circPosR, state.driftPeakR);
   state.gpCircDirty = false;
 }
 
 function resetCircularity() {
   state.circL.fill(0);
   state.circR.fill(0);
+  state.driftPeakL = 0;
+  state.driftPeakR = 0;
+  state.restSinceL = 0;
+  state.restSinceR = 0;
+  const rec = state.gpSessions.get(state.gpLastId);
+  if (rec) {
+    rec.driftPeakL = 0;
+    rec.driftPeakR = 0;
+  }
   drawCircPlots();
 }
 
@@ -1215,7 +1436,7 @@ function startGamepadPolling() {
     drawCircPlots();
     paintSeen();
   }
-  const liveKey = `live:${gpKey}:${modeName}:${Boolean(gp.vibrationActuator)}`;
+  const liveKey = `live:${gpKey}:${modeName}:${Boolean(gp.vibrationActuator)}:${supportsPaddles(gp, modeName)}`;
   if (state.gpMountedKey !== liveKey) {
     state.gpMountedKey = liveKey;
     state.gpLastSeenSig = "";
@@ -1288,19 +1509,54 @@ function startGamepadPolling() {
   if (ltTxt) ltTxt.textContent = `${ltPct}%`;
   if (rtTxt) rtTxt.textContent = `${rtPct}%`;
 
-    // Update circularity plots only when stick position or outer envelope changed
+    // Update stick circularity & settled resting center drift/noise
+    const prevLx = state.circPosL[0];
+    const prevLy = state.circPosL[1];
+    const prevRx = state.circPosR[0];
+    const prevRy = state.circPosR[1];
+    const dlx = lx - prevLx;
+    const dly = ly - prevLy;
+    const drx = rx - prevRx;
+    const dry = ry - prevRy;
     const posChanged =
-      Math.abs(lx - state.circPosL[0]) > 0.002 ||
-      Math.abs(ly - state.circPosL[1]) > 0.002 ||
-      Math.abs(rx - state.circPosR[0]) > 0.002 ||
-      Math.abs(ry - state.circPosR[1]) > 0.002;
+      Math.abs(dlx) > 0.002 ||
+      Math.abs(dly) > 0.002 ||
+      Math.abs(drx) > 0.002 ||
+      Math.abs(dry) > 0.002;
     state.circPosL[0] = lx;
     state.circPosL[1] = ly;
     state.circPosR[0] = rx;
     state.circPosR[1] = ry;
+    const nowMs = performance.now();
+    const rl = Math.hypot(lx, ly);
+    const rr = Math.hypot(rx, ry);
+    let driftChanged = false;
+    // Ignore snap-release transit frames: require stick to stay inside r<0.20 at low velocity for >=180 ms.
+    if (rl < 0.2 && Math.hypot(dlx, dly) < 0.015) {
+      if (!state.restSinceL) state.restSinceL = nowMs;
+      if (nowMs - state.restSinceL >= 180 && rl > state.driftPeakL) {
+        state.driftPeakL = rl;
+        const rec = state.gpSessions.get(state.gpLastId);
+        if (rec) rec.driftPeakL = rl;
+        driftChanged = true;
+      }
+    } else {
+      state.restSinceL = 0;
+    }
+    if (rr < 0.2 && Math.hypot(drx, dry) < 0.015) {
+      if (!state.restSinceR) state.restSinceR = nowMs;
+      if (nowMs - state.restSinceR >= 180 && rr > state.driftPeakR) {
+        state.driftPeakR = rr;
+        const rec = state.gpSessions.get(state.gpLastId);
+        if (rec) rec.driftPeakR = rr;
+        driftChanged = true;
+      }
+    } else {
+      state.restSinceR = 0;
+    }
     const binL = updateCircSample(state.circL, lx, ly);
     const binR = updateCircSample(state.circR, rx, ry);
-    if (posChanged || binL || binR || state.gpCircDirty) {
+    if (posChanged || binL || binR || driftChanged || state.gpCircDirty) {
       drawCircPlots();
     }
 
@@ -1370,8 +1626,8 @@ async function detachMotion() {
 
 async function sendSwitch1EnableImu(dev) {
   try {
-    // Switch 1 Pro subcommand 0x40 (Enable IMU) = 0x01 via Output Report 0x01
-    const pkt = new Uint8Array(48);
+    // Switch 1 Pro subcommand 0x40 (Enable IMU) = 0x01 via Output Report 0x01 (63 B for wired USB descriptor)
+    const pkt = new Uint8Array(63);
     pkt.set([0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40], 1);
     pkt[9] = 0x40;
     pkt[10] = 0x01;
@@ -1382,8 +1638,23 @@ async function sendSwitch1EnableImu(dev) {
   }
 }
 
+function clearMotionUi() {
+  for (const ax of ["ax", "ay", "az", "gx", "gy", "gz"]) {
+    const val = $(`m-${ax}`);
+    const bar = $(`m-${ax}-bar`);
+    if (val) val.textContent = "0";
+    if (bar) { bar.style.left = "50%"; bar.style.width = "0%"; }
+  }
+  const meta = $("motion-meta");
+  const hex = $("motion-hex");
+  if (meta) meta.textContent = "Waiting for sensor packets…";
+  if (hex) hex.textContent = "—";
+}
+
 async function attachMotionDevice(dev, owned) {
   await detachMotion();
+  clearMotionUi();
+  state.motionLast = null;
   if (!dev.opened) await dev.open();
   state.motionDev = dev;
   state.motionOwned = owned;
@@ -1462,11 +1733,12 @@ function setupTabs() {
 }
 
 function scheduleLiveHomeRing(pct) {
+  if (state.busy) return;
   state.tunePendingPct = pct;
   if (state.tuneSendTimer) return;
   state.tuneSendTimer = setTimeout(async () => {
     state.tuneSendTimer = null;
-    if (!state.tunePad || state.tuneSending || state.tunePendingPct === null) return;
+    if (!state.tunePad || state.busy || state.tuneSending || state.tunePendingPct === null) return;
     const target = state.tunePendingPct;
     state.tunePendingPct = null;
     state.tuneSending = true;
@@ -1479,7 +1751,7 @@ function scheduleLiveHomeRing(pct) {
       setStatus(err.message, "err", null);
     } finally {
       state.tuneSending = false;
-      if (state.tunePendingPct !== null && state.tunePad) {
+      if (state.tunePendingPct !== null && state.tunePad && !state.busy) {
         scheduleLiveHomeRing(state.tunePendingPct);
       }
     }
@@ -1561,17 +1833,6 @@ function setupOptions() {
     btn.onclick = () => setRumblePreview(Number(btn.dataset.rumble));
   });
 
-  document.querySelectorAll("#base-source button").forEach((btn) => {
-    btn.onclick = () => {
-      if (btn.dataset.base === "file") {
-        $("base-file-input").click();
-      } else {
-        state.baseSource = "backup";
-        setToggleGroup("#base-source button", "base", "backup");
-        updateReviewSummary();
-      }
-    };
-  });
   $("base-file-input").onchange = async (ev) => {
     const input = ev.target;
     const file = input.files?.[0];
@@ -1579,13 +1840,14 @@ function setupOptions() {
     if (!file) return;
     await runJob(async () => {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      await loadStockImage(bytes);
-      state.localBase = { name: file.name, bytes };
-      state.baseSource = "file";
-      $("base-file-label").textContent = `${file.name} (verified v1.10)`;
-      setToggleGroup("#base-source button", "base", "file");
+      const img = await loadStockImage(bytes);
+      const sha = await sha256Hex(img);
+      const rec = { id: `import-${Date.now()}`, name: file.name, sha, bytes: img, createdAt: new Date().toISOString() };
+      await saveBackup(rec);
+      state.activeBackup = rec;
+      await refreshBackupsUi();
       updateReviewSummary();
-      setStatus(`Verified local stock v1.10 image: ${file.name}`, "ok", null);
+      setStatus(`Imported verified stock v1.10 image: ${file.name}`, "ok", null);
     });
   };
 }
@@ -1655,7 +1917,7 @@ function setupDialogsAndButtons() {
   };
   $("report-open-btn").onclick = () => {
     const lines = [
-      "8BitDo Ultimate 2 Enhanced Web Flasher",
+      "8BitDo Ultimate 2 Patcher Web Flasher",
       `UserAgent: ${navigator.userAgent}`,
       `WebHID supported: ${"hid" in navigator}`,
       `Detected mode: ${state.gpMode || "none"}`,
@@ -1745,7 +2007,13 @@ function setupDialogsAndButtons() {
     if (!dev) {
       throw new Error("That is bootloader mode (2dc8:3208). Unplug, hold B, and plug USB again for wired D-Input mode.");
     }
-    if (state.tunePad) await state.tunePad.close();
+    if (state.tunePad) {
+      cancelPendingLiveRing();
+      if (state.motionDev && !state.motionOwned && state.motionDev === state.tunePad.device) {
+        await detachMotion();
+      }
+      await state.tunePad.close();
+    }
     state.tunePad = new TunePadWebHID(dev);
     await state.tunePad.open();
     log(`Connected WebHID controller 0x${dev.vendorId.toString(16)}:0x${dev.productId.toString(16)}`);
@@ -1766,12 +2034,14 @@ function setupDialogsAndButtons() {
   });
   $("tune-refresh-btn").onclick = () => runJob(async () => {
     if (!state.tunePad) return;
+    cancelPendingLiveRing();
     const info = await state.tunePad.getInfo();
     applyTuneInfo(info);
     setStatus("Live Tuning refreshed", "ok", null);
   });
   $("tune-save-btn").onclick = () => runJob(async () => {
     if (!state.tunePad) return;
+    cancelPendingLiveRing();
     setStatus("Saving Home Ring brightness to flash…", "busy", null);
     const reply = await state.tunePad.setHomeRing(state.tunePreviewPct, true);
     applyTuneInfo(reply);
@@ -1780,6 +2050,7 @@ function setupDialogsAndButtons() {
   });
   $("tune-reset-btn").onclick = () => runJob(async () => {
     if (!state.tunePad) return;
+    cancelPendingLiveRing();
     setStatus("Resetting Home Ring to flash default…", "busy", null);
     const reply = await state.tunePad.resetHomeRing(true);
     applyTuneInfo(reply);
@@ -1788,12 +2059,14 @@ function setupDialogsAndButtons() {
   });
   $("tune-rumble-test-btn").onclick = () => runJob(async () => {
     if (!state.tunePad) return;
+    cancelPendingLiveRing();
     const reply = await state.tunePad.setRumble(state.tuneRumblePct, false, true);
     applyTuneInfo(reply);
     setStatus(`Sent rumble test pulse at ${state.tuneRumblePct}%`, "ok", null);
   });
   $("tune-rumble-save-btn").onclick = () => runJob(async () => {
     if (!state.tunePad) return;
+    cancelPendingLiveRing();
     setStatus("Saving rumble strength to flash…", "busy", null);
     const reply = await state.tunePad.setRumble(state.tuneRumblePct, true, false);
     applyTuneInfo(reply);
@@ -1802,6 +2075,7 @@ function setupDialogsAndButtons() {
   });
   $("tune-rumble-reset-btn").onclick = () => runJob(async () => {
     if (!state.tunePad) return;
+    cancelPendingLiveRing();
     const reply = await state.tunePad.resetRumble(true);
     applyTuneInfo(reply);
     log("Reset rumble strength to 100%");
@@ -1893,6 +2167,7 @@ async function init() {
   updateTuneUi();
   resetCircularity();
   await refreshBackupsUi().catch((e) => log(`IndexedDB unavailable: ${e.message}`));
+  updateReviewSummary();
 }
 
 init();

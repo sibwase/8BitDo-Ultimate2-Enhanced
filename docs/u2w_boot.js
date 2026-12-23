@@ -634,6 +634,7 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
         homeRingMode: "stock",
         homeRingPct: null,
         homeRingLabel: stock ? "Stock GPIO" : "Stock GPIO (likely)",
+        unverifiedStockHooks: !stock,
       };
     }
     return null;
@@ -655,7 +656,8 @@ export function detectInstalledConfig(appAndTail, distDocs, stock = null) {
     for (const [xbox, ch] of Object.entries(choices)) {
       const matched = checkSections(doc, ch.sections || [], dutyAddr);
       if (matched) {
-        return { kind: "exact", variant, xbox, ...matched };
+        const { unverifiedStockHooks, ...rest } = matched;
+        return { kind: unverifiedStockHooks ? "older" : "exact", variant, xbox, ...rest };
       }
     }
   }
@@ -1015,6 +1017,7 @@ export class TunePadWebHID {
     this.device = device;
     this.timeoutMs = timeoutMs;
     this._waiter = null;
+    this._chain = Promise.resolve();
     this._onInputReport = (ev) => {
       if (ev.reportId !== U2T_REPORT_IN && ev.reportId !== 0) return;
       const view = ev.data;
@@ -1048,7 +1051,14 @@ export class TunePadWebHID {
     }
   }
 
-  async sendCmd(cmd, arg0 = 0, arg1 = 0, timeoutMs = null) {
+  sendCmd(cmd, arg0 = 0, arg1 = 0, timeoutMs = null) {
+    const run = () => this._sendCmdOnce(cmd, arg0, arg1, timeoutMs);
+    const p = this._chain.then(run, run);
+    this._chain = p.catch(() => {});
+    return p;
+  }
+
+  async _sendCmdOnce(cmd, arg0 = 0, arg1 = 0, timeoutMs = null) {
     const pkt = buildTunePacket(cmd, arg0, arg1);
     await this.device.sendReport(U2T_REPORT_OUT, pkt);
     const waitMs = timeoutMs ?? this.timeoutMs;
@@ -1067,7 +1077,7 @@ export class TunePadWebHID {
     });
     if (!reply) {
       throw new Error(
-        "No live-tuning reply. Make sure the controller runs the updated Enhanced firmware and is in wired D-Input mode (hold B + plug USB)."
+        "No live-tuning reply. Make sure the controller runs the updated custom firmware and is in wired D-Input mode (hold B + plug USB)."
       );
     }
     if (reply.status !== 0) {
