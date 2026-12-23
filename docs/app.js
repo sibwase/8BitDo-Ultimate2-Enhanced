@@ -333,7 +333,7 @@ function updateTuneUi() {
 
   if (!connected) {
     $("tune-title").textContent = "Live Tuning (USB D-Input)";
-    $("tune-note").innerHTML = "Requires updated custom firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller…</strong>.";
+    $("tune-note").innerHTML = "Requires updated custom firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller</strong>.";
     chips.hidden = true;
     pill.textContent = "Preview only";
     saveState.innerHTML = "Dragging previews live in RAM. Save persists in <code>S2BD</code> across reboots.";
@@ -485,7 +485,7 @@ function updateBaseAutoNote() {
     el.textContent = "Base: connected stock v1.10 device (save a backup in Step 1 first).";
     return;
   }
-  el.innerHTML = `No stock v1.10 backup loaded — use Step 1 or <button type="button" id="base-import-inline">import .bin / .dat…</button>`;
+  el.innerHTML = `No stock v1.10 backup loaded — use Step 1 or <button type="button" id="base-import-inline">import .bin / .dat</button>`;
   const btn = $("base-import-inline");
   if (btn) btn.onclick = () => $("base-file-input").click();
 }
@@ -520,7 +520,7 @@ function updateReviewSummary() {
   const installBtn = $("install-btn");
   const setInstallMode = (mode) => {
     // mode: "default" (primary green), "changed" (amber, matches Changed badge), "anyway" (primary green)
-    installBtn.textContent = mode === "anyway" ? "Install Anyway" : "Install Firmware…";
+    installBtn.textContent = mode === "anyway" ? "Install Anyway" : "Install Firmware";
     installBtn.className = mode === "changed" ? "btn warn job" : "btn primary job";
   };
 
@@ -665,7 +665,7 @@ function renderDeviceInfo() {
 
 async function readDeviceState({ quiet = false } = {}) {
   if (!state.pad) throw new Error("Connect bootloader first");
-  if (!quiet) setStatus("Reading controller info…", "busy", 0);
+  if (!quiet) setStatus("Reading controller info", "busy", 0);
   const pid = await state.pad.identify();
   log(`identify: logical PID 0x${pid.toString(16).padStart(4, "0")}`);
   if (pid !== LOGICAL_PID) {
@@ -676,7 +676,7 @@ async function readDeviceState({ quiet = false } = {}) {
   let baseDone = 0;
 
   const bootRegion = await state.pad.readRange(0, APP_START, (d) => {
-    if (!quiet) setStatus("Reading bootloader…", "busy", ((baseDone + d) / totalBytes) * 100);
+    if (!quiet) setStatus("Reading bootloader", "busy", ((baseDone + d) / totalBytes) * 100);
   });
   baseDone += APP_START;
   const bootSha = await sha256Hex(bootRegion);
@@ -694,7 +694,7 @@ async function readDeviceState({ quiet = false } = {}) {
   }
 
   const appAndTail = await state.pad.readRange(APP_START, ERASE_END - APP_START, (d) => {
-    if (!quiet) setStatus("Reading app & tail…", "busy", ((baseDone + d) / totalBytes) * 100);
+    if (!quiet) setStatus("Reading app & tail", "busy", ((baseDone + d) / totalBytes) * 100);
   });
   const curApp = appAndTail.slice(0, IMAGE_SIZE);
   const curTail = appAndTail.slice(IMAGE_SIZE);
@@ -844,7 +844,7 @@ async function runPlan(isRestore, execute) {
     const progLen = Math.min(SECTOR_SIZE, flashLen - off);
     const pctBase = (idx / planned.length) * 90;
 
-    setStatus(`[${idx + 1}/${planned.length}] Erasing 0x${addr.toString(16)}…`, "busy", pctBase);
+    setStatus(`[${idx + 1}/${planned.length}] Erasing 0x${addr.toString(16)}`, "busy", pctBase);
     log(`sector 0x${addr.toString(16)}: erasing`);
     await state.pad.eraseSector(addr);
 
@@ -853,7 +853,7 @@ async function runPlan(isRestore, execute) {
       await state.pad.writeChunk(addr + c, chunk);
       if (c % 256 === 0) {
         setStatus(
-          `[${idx + 1}/${planned.length}] Writing 0x${addr.toString(16)}…`,
+          `[${idx + 1}/${planned.length}] Writing 0x${addr.toString(16)}`,
           "busy",
           pctBase + (c / progLen) * (80 / planned.length)
         );
@@ -867,9 +867,9 @@ async function runPlan(isRestore, execute) {
     log(`sector 0x${addr.toString(16)}: OK`);
   }
 
-  setStatus("Verifying full app & tail…", "busy", 92);
+  setStatus("Verifying full app & tail", "busy", 92);
   const post = await state.pad.readRange(APP_START, ERASE_END - APP_START, (d, t) => {
-    setStatus("Verifying full app & tail…", "busy", 92 + (d / t) * 8);
+    setStatus("Verifying full app & tail", "busy", 92 + (d / t) * 8);
   });
   if (!bytesEqual(post.subarray(0, IMAGE_SIZE), target)) {
     throw new Error("Final app readback does not match target image");
@@ -924,7 +924,7 @@ async function refreshBackupsUi() {
     strong.textContent = row.name;
     const sub = document.createElement("span");
     sub.className = "muted mono sm";
-    sub.textContent = `${row.sha.slice(0, 16)}… · ${row.bytes.byteLength} B`;
+    sub.textContent = `${row.sha.slice(0, 16)} · ${row.bytes.byteLength} B`;
     meta.append(strong, document.createElement("br"), sub);
     const btns = document.createElement("div");
     btns.className = "actions";
@@ -1672,7 +1672,7 @@ function clearMotionUi() {
   }
   const meta = $("motion-meta");
   const hex = $("motion-hex");
-  if (meta) meta.textContent = "Waiting for sensor packets…";
+  if (meta) meta.textContent = "Waiting for sensor packets";
   if (hex) hex.textContent = "—";
 }
 
@@ -2000,7 +2000,7 @@ function setupDialogsAndButtons() {
   $("backup-full-btn").onclick = () => runJob(async () => {
     if (!state.pad) throw new Error("Connect bootloader first");
     const full = await state.pad.readRange(0, FULL_FLASH_SIZE, (d, t) => {
-      setStatus("Reading full 512 KiB flash…", "busy", (d / t) * 100);
+      setStatus("Reading full 512 KiB flash", "busy", (d / t) * 100);
     });
     const sha = await sha256Hex(full);
     log(`full 512 KiB dump SHA-256: ${sha}`);
@@ -2042,7 +2042,7 @@ function setupDialogsAndButtons() {
     state.tunePad = new TunePadWebHID(dev);
     await state.tunePad.open();
     log(`Connected WebHID controller 0x${dev.vendorId.toString(16)}:0x${dev.productId.toString(16)}`);
-    setStatus("Querying controller live tuning info…", "busy", null);
+    setStatus("Querying controller live tuning info", "busy", null);
     try {
       const info = await state.tunePad.getInfo();
       applyTuneInfo(info);
@@ -2067,7 +2067,7 @@ function setupDialogsAndButtons() {
   $("tune-save-btn").onclick = () => runJob(async () => {
     if (!state.tunePad) return;
     cancelPendingLiveRing();
-    setStatus("Saving Home Ring brightness to flash…", "busy", null);
+    setStatus("Saving Home Ring brightness to flash", "busy", null);
     const reply = await state.tunePad.setHomeRing(state.tunePreviewPct, true);
     applyTuneInfo(reply);
     log(`Saved live Home Ring brightness: ${state.tunePreviewPct}% PWM`);
@@ -2076,7 +2076,7 @@ function setupDialogsAndButtons() {
   $("tune-reset-btn").onclick = () => runJob(async () => {
     if (!state.tunePad) return;
     cancelPendingLiveRing();
-    setStatus("Resetting Home Ring to flash default…", "busy", null);
+    setStatus("Resetting Home Ring to flash default", "busy", null);
     const reply = await state.tunePad.resetHomeRing(true);
     applyTuneInfo(reply);
     log("Reset live Home Ring override to flash default");
@@ -2092,7 +2092,7 @@ function setupDialogsAndButtons() {
   $("tune-rumble-save-btn").onclick = () => runJob(async () => {
     if (!state.tunePad) return;
     cancelPendingLiveRing();
-    setStatus("Saving rumble strength to flash…", "busy", null);
+    setStatus("Saving rumble strength to flash", "busy", null);
     const reply = await state.tunePad.setRumble(state.tuneRumblePct, true, false);
     applyTuneInfo(reply);
     log(`Saved live rumble strength: ${reply.savedRumblePct}%`);

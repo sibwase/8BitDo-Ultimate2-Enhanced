@@ -48,7 +48,7 @@
             <p class="muted" id="fw-note">Power off, hold <strong>LB + RB</strong>, and plug in USB to enter boot mode (<code>2dc8:3208</code>).</p>
           </div>
           <div class="actions">
-            <button id="connect-btn" class="btn primary" type="button">Connect Bootloader…</button>
+            <button id="connect-btn" class="btn primary" type="button">Connect Bootloader</button>
             <button id="read-btn" class="btn secondary" type="button" disabled>Read Again</button>
           </div>
         </div>
@@ -64,7 +64,7 @@
         <div class="actions">
           <button id="backup-btn" class="btn secondary job" type="button">Back Up Stock v1.10</button>
           <button id="backup-full-btn" class="btn ghost job" type="button">Full 512 KiB Dump</button>
-          <button id="backups-open-btn" class="btn ghost" type="button">Your Backups…</button>
+          <button id="backups-open-btn" class="btn ghost" type="button">Your Backups</button>
           <span class="pill" id="backup-status" hidden></span>
         </div>
       </section>
@@ -151,7 +151,7 @@
 
           <div class="actions">
             <button id="dry-run-btn" class="btn secondary job" type="button">Check First (Dry Run)</button>
-            <button id="install-btn" class="btn primary job" type="button">Install Firmware…</button>
+            <button id="install-btn" class="btn primary job" type="button">Install Firmware</button>
             <button id="download-patched-btn" class="btn ghost" type="button">Download Patched .bin</button>
           </div>
           <p class="muted sm safety-note">Sector <code>0x5000</code> is written last. Every modified sector is read back and verified.</p>
@@ -166,7 +166,7 @@
         <p class="muted">Restores <code>[0x5000, 0x28800)</code> and clears <code>.cave_ext</code> tail. Bond &amp; mode sectors (<code>0x2b000</code>/<code>0x2c000</code>) stay untouched.</p>
         <div class="actions">
           <button id="restore-dry-btn" class="btn secondary job" type="button">Check First</button>
-          <button id="restore-btn" class="btn danger job" type="button">Restore Stock v1.10…</button>
+          <button id="restore-btn" class="btn danger job" type="button">Restore Stock v1.10</button>
         </div>
       </section>
     </div>
@@ -176,10 +176,10 @@
         <div class="hero-main">
           <div class="hero-text">
             <h1 id="tune-title">Live Tuning (USB D-Input)</h1>
-            <p class="muted" id="tune-note">Requires updated custom firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller…</strong>.</p>
+            <p class="muted" id="tune-note">Requires updated custom firmware. Hold <strong>B</strong> and plug in USB (D-Input), then click <strong>Connect Controller</strong>.</p>
           </div>
           <div class="actions">
-            <button id="tune-connect-btn" class="btn primary" type="button">Connect Controller…</button>
+            <button id="tune-connect-btn" class="btn primary" type="button">Connect Controller</button>
             <button id="tune-refresh-btn" class="btn secondary" type="button" disabled>Refresh</button>
           </div>
         </div>
@@ -312,7 +312,7 @@
           </div>
           <p class="muted sm">WebHID IMU: <strong>Stock / D-Input</strong> (<code>0x01</code>), <strong>Switch 1</strong> (<code>0x30</code>, auto-enabled), <strong>Switch 2</strong> (<code>0x05</code>/<code>0x09</code>). <em>Xbox modes transmit no IMU.</em></p>
           <div class="actions">
-            <button id="motion-connect-btn" class="btn secondary sm" type="button">Connect Motion Sensor…</button>
+            <button id="motion-connect-btn" class="btn secondary sm" type="button">Connect Motion Sensor</button>
             <button id="motion-disconnect-btn" class="btn ghost sm" type="button" disabled>Disconnect</button>
           </div>
           <div class="motion-grid" id="motion-grid">
@@ -372,7 +372,7 @@
     <p class="muted sm">Stored locally in this browser (IndexedDB). Download a copy to disk so clearing browser data never removes your only stock backup.</p>
     <div id="backups-list" class="backups-list"></div>
     <menu>
-      <label class="btn secondary sm">Import .bin / .dat…<input type="file" id="backup-import-input" accept=".bin,.dat" hidden></label>
+      <label class="btn secondary sm">Import .bin / .dat<input type="file" id="backup-import-input" accept=".bin,.dat" hidden></label>
       <button id="backups-close-btn" class="btn primary sm" type="button">Close</button>
     </menu>
   </dialog>
@@ -416,9 +416,9 @@
           <ol class="help-steps">
             <li>Unplug USB and hold <b>Home</b> until the LEDs turn off.</li>
             <li>Hold <b>LB + RB</b> and plug in USB. The controller enters bootloader mode (<code>2dc8:3208</code>).</li>
-            <li>Click <b>Connect Bootloader…</b> and confirm PID <code>0x6012</code> and bootloader check pass.</li>
+            <li>Click <b>Connect Bootloader</b> and confirm PID <code>0x6012</code> and bootloader check pass.</li>
             <li>Save a copy with <b>Back Up Stock v1.10</b> (first time only — if you already have a backup, skip to Step 2 &amp; 3).</li>
-            <li>Choose your options, run <b>Check First (Dry Run)</b>, then click <b>Install Firmware…</b>.</li>
+            <li>Choose your options, run <b>Check First (Dry Run)</b>, then click <b>Install Firmware</b>.</li>
             <li>Unplug USB and power-cycle the controller.</li>
           </ol>
           <p>Without WebHID, you can still download a patched image offline (using a local stock <code>.bin</code>/<code>.dat</code>), run <code>tools/flash.py</code>, or use the Gamepad API checks in <b>Diagnostics</b>.</p>
@@ -439,7 +439,7 @@
 
         <section data-hsec="tuning" hidden>
           <h4>Live Tuning</h4>
-          <p>Requires the updated custom firmware. Hold <b>B</b> while plugging in USB for wired D-Input mode, open <b>Tuning</b>, and click <b>Connect Controller…</b>.</p>
+          <p>Requires the updated custom firmware. Hold <b>B</b> while plugging in USB for wired D-Input mode, open <b>Tuning</b>, and click <b>Connect Controller</b>.</p>
           <ul>
             <li><b>Home Ring brightness</b> — dragging previews immediately in RAM with zero flash wear. <b>Save to Controller</b> persists it in <code>S2BD</code> across USB, 2.4 GHz, and Bluetooth reboots.</li>
             <li><b>Rumble strength</b> — scales Switch 1/2, Xbox, and D-Input rumble in 2% steps (<code>0–100%</code>). <b>Test Pulse</b> runs a 1-second check. Save persists in <code>S2BD</code>.</li>
