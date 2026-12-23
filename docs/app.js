@@ -1649,18 +1649,38 @@ async function detachMotion() {
   updateBadge();
 }
 
-async function sendSwitch1EnableImu(dev) {
-  try {
-    // Switch 1 Pro subcommand 0x40 (Enable IMU) = 0x01 via Output Report 0x01 (63 B for wired USB descriptor)
-    const pkt = new Uint8Array(63);
-    pkt.set([0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40], 1);
-    pkt[9] = 0x40;
-    pkt[10] = 0x01;
-    await dev.sendReport(0x01, pkt);
-    log("Auto-sent Switch 1 Enable IMU subcommand (0x40 0x01)");
-  } catch (err) {
-    log(`Switch 1 IMU auto-enable failed: ${err.message}`);
+function switch1OutputReportLength(dev) {
+  for (const col of dev.collections || []) {
+    for (const rep of col.outputReports || []) {
+      if (rep.reportId === 0x01 && Array.isArray(rep.items) && rep.items.length) {
+        const bits = rep.items.reduce((sum, it) => sum + (it.reportSize || 0) * (it.reportCount || 0), 0);
+        const bytes = Math.ceil(bits / 8);
+        if (bytes >= 11) return bytes;
+      }
+    }
   }
+  return null;
+}
+
+async function sendSwitch1EnableImu(dev) {
+  const detectedLen = switch1OutputReportLength(dev);
+  const lengths = detectedLen ? [...new Set([detectedLen, 48, 63])] : [48, 63];
+  let lastErr = null;
+  for (const len of lengths) {
+    try {
+      // Switch 1 Pro subcommand 0x40 (Enable IMU) = 0x01 via Output Report 0x01 (48 B BLE, 63 B USB)
+      const pkt = new Uint8Array(len);
+      pkt.set([0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40], 1);
+      pkt[9] = 0x40;
+      pkt[10] = 0x01;
+      await dev.sendReport(0x01, pkt);
+      log(`Auto-sent Switch 1 Enable IMU subcommand (0x40 0x01, ${len} B)`);
+      return;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  log(`Switch 1 IMU auto-enable failed: ${lastErr ? lastErr.message : "unknown error"}`);
 }
 
 function clearMotionUi() {
